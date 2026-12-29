@@ -48,6 +48,16 @@ stack. Person, bottle and cup counts on clean calibration and test photos are
 identical to 16 November; test mAP50-95 is 0.4622 (was 0.4625). The only count
 difference is in the synthetic dim-light stress set: cup true positives 56 (was 58).
 
+To find the cause, unchanged commit `3f31343` ran the benchmark twice in the same
+CUDA environment as this branch. Its predictions for all 600 clean, 300 dim and
+300 blur photos are identical between the two runs and identical to this branch.
+Against the 16 November files, `3f31343` itself differs on 597 clean, 298 dim and
+297 blur photos, with the same mAP50-95 and dim-light cup figures as this branch.
+**The differences do not come from this branch.** They come from the environment
+(torch 2.9.0+cu128 and transformers 4.57.6 then) or from benchmark script edits
+made before `3f31343`. The benchmark script first entered Git in that commit, two
+days after the 16 November run, so these two causes cannot be separated.
+
 Test split, thresholds 0.55 / 0.45 / 0.55:
 
 | Class | TP | FP | FN | Precision | Recall |
