@@ -40,9 +40,10 @@ def parser() -> argparse.ArgumentParser:
     replay.add_argument("--source", required=True)
     replay.add_argument("--camera", required=True)
     replay.add_argument("--run-id", required=True)
-    replay.add_argument("--start", required=True, help="UTC/offset-aware capture start timestamp")
+    replay.add_argument("--start", help="UTC/offset-aware capture start; recordings only, live uses the clock")
     replay.add_argument("--fixture-detections", help="Explicit synthetic logic test adapter")
-    replay.add_argument("--live", action="store_true")
+    replay.add_argument("--live", action="store_true", help="Camera or stream input; not validated on a real camera")
+    replay.add_argument("--reconnect-attempts", type=int, default=10, help="Consecutive live reconnect attempts before stopping")
     replay.add_argument("--max-frames", type=int)
     sub.add_parser("validate-config")
     sub.add_parser("doctor")
@@ -222,7 +223,14 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         from .detector import FixtureDetector, YOLODetector
         from .runtime import replay
         config.camera(args.camera)
-        utc(args.start)
+        if args.live and args.start:
+            raise ValueError("Live mode takes time from the clock; omit --start")
+        if not args.live and not args.start:
+            raise ValueError("Recorded video needs --start")
+        if args.start:
+            utc(args.start)
+        if args.reconnect_attempts < 0:
+            raise ValueError("reconnect-attempts must be 0 or more")
         if args.max_frames is not None and args.max_frames < 1:
             raise ValueError("max-frames must be positive")
         if not args.live and not Path(args.source).is_file():
@@ -233,7 +241,8 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
             if args.fixture_detections:
                 metadata["fixture_sha256"] = file_hash(args.fixture_detections)
             source = int(args.source) if args.live and args.source.isdecimal() else args.source
-            return replay(config, store, detector, source, args.camera, args.run_id, args.start, metadata, args.live, args.max_frames)
+            return replay(config, store, detector, source, args.camera, args.run_id, args.start, metadata, args.live,
+                          args.max_frames, args.reconnect_attempts)
         finally:
             detector.close()
     if cmd == "import-pos":

@@ -44,6 +44,9 @@ class Pipeline:
         self._pending_evidence: Path | None = None
         self.latencies: deque = deque(maxlen=10000)
         self.frames = 0
+        self.live = False
+        self.capture_gaps = 0
+        self.force_unreliable = False
         self.reliable_frames = 0
         self.last_reliable_capture: str | None = None
         self.stage_latencies: dict[str, deque[float]] = {name:deque(maxlen=10000) for name in ("detection","tracking","events","storage")}
@@ -94,6 +97,8 @@ class Pipeline:
                               "cpu_usage": 100*(time.process_time()-self.cpu_started)/max(0.001, time.perf_counter()-self.started),
                               "memory_bytes": self.process_handle.memory_info().rss,
                               "resource_scope": "orchestrator process; detector/decoder child resources excluded"}}
+        if self.live:
+            record.update(live_mode="unvalidated", capture_gaps=self.capture_gaps)
         if component:
             record[component] = "error"
         self.store.append("health", key(record), timestamp, record)
@@ -104,12 +109,24 @@ class Pipeline:
                              "No POS snapshot imported. Video cannot confirm payment.", 1, {"run_id": self.run_id}, [], identity)
                 item["alert_id"] = identity
                 self.store.append("alerts", identity, timestamp, item)
-        if status == "error":
+        if status in {"error", "reconnecting"}:
             item = alert("camera_offline" if component == "camera" else f"{component or 'pipeline'}_error", timestamp,
                          self.camera_id, reason or "Processing failed", 1.0,
                          {"run_id": self.run_id, "frame": self.previous_frame}, [], key(record), "error")
             self.store.append("alerts", item["alert_id"], timestamp, item)
         return record
+
+    def record_gap(self, offset: float, reason: str) -> None:
+        """Make an interruption of live capture visible; the next frame is treated as unreliable."""
+        if self.previous_ts is None:
+            return
+        resumed = stamp(self.start+timedelta(seconds=offset))
+        item = {"camera_id": self.camera_id, "run_id": self.run_id, "timestamp": resumed,
+                "from": stamp(datetime.fromtimestamp(self.previous_ts, timezone.utc)),
+                "seconds": utc(resumed).timestamp()-self.previous_ts, "reason": reason}
+        self.store.append("capture_gaps", key(self.run_id, self.camera_id, resumed), resumed, item)
+        self.capture_gaps += 1
+        self.force_unreliable = True
 
     def process(self, frame_index: int, offset: float, detections: list[Detection],
                 reliable: bool = True, image: np.ndarray | None = None) -> dict:
@@ -138,6 +155,9 @@ class Pipeline:
             raise ValueError("Capture timestamps must strictly increase")
         if self.previous_ts is not None and ts-self.previous_ts > self.config.data["tracker"]["max_age_seconds"]:
             reliable = False
+            self.engine.reset()
+        if self.force_unreliable:
+            reliable, self.force_unreliable = False, False
             self.engine.reset()
         self.previous_frame, self.previous_ts = frame_index, ts
         if image is not None:

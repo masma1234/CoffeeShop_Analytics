@@ -58,7 +58,6 @@ def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any)
             return
         output.put(("metadata", {"fps": fps, "total_frames": total}))
         index = 0
-        started = time.monotonic()
         while not stop.is_set():
             ok, frame = capture.read()
             if not ok:
@@ -70,7 +69,7 @@ def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any)
             if frame is None or frame.size == 0:
                 output.put(("error", f"Corrupt frame {index}"))
                 return
-            offset = time.monotonic()-started if live else index/fps
+            offset = time.monotonic() if live else index/fps  # live: absolute clock, rebased by the caller
             item = ("frame", (index, offset, frame))
             if live:
                 try:
