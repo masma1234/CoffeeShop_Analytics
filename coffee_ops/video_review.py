@@ -91,7 +91,8 @@ def prepare_video(source,directory,model_directory=None,device="cpu",thresholds=
 
 
 def review_video(config,source,directory,camera_id,run_id,start,*,database=None,sample_every=None,
-                 max_frames=None,fixture=None,event_labels=None,export_frames_every=None,max_export_frames=100):
+                 max_frames=None,fixture=None,event_labels=None,export_frames_every=None,max_export_frames=100,
+                 max_journal_frames=100000):
     destination=Path(directory).resolve();source=Path(source).resolve();capture_start=utc(start)
     if destination.exists():raise FileExistsError("Output directory exists; preserve it and choose a new directory")
     camera=config.camera(camera_id);sampling=sample_every if sample_every is not None else camera["sample_every"]
@@ -100,6 +101,8 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
     if export_frames_every is not None:number(export_frames_every,"frame export interval",.001)
     if type(max_export_frames) is not int or not 1<=max_export_frames<=MAX_REVIEW_FRAMES:
         raise ValueError(f"max-export-frames must be 1..{MAX_REVIEW_FRAMES}")
+    if type(max_journal_frames) is not int or max_journal_frames<1:raise ValueError("max-journal-frames must be positive")
+    journal_limit=config.data["tracker"]["max_detections"];journal_frames=0;journal_truncated=False
     info=probe_video(source)
     if (info["width"],info["height"])!=(camera["width"],camera["height"]):raise ValueError("Video dimensions differ from calibration; prepare/recalibrate this video")
     identity=file_hash(str(source));source_stat=source.stat()
@@ -151,10 +154,14 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                         proposals=getattr(detector,"last_raw_detections",detections)
                         last_result=pipeline.process(index,float(offset),detections,image=image)
                         detections=config.filter(detections,camera_id)  # journal and overlay show accepted boxes
+                        # Bound the proposal journals: the strongest boxes of each frame, for a limited number of frames.
+                        proposals=sorted(proposals,key=lambda d:d.confidence,reverse=True)[:journal_limit]
+                        if journal_frames<max_journal_frames:journal_frames+=1
+                        else:proposals=[];journal_truncated=True
                         pipeline.stage_latencies["detection"].append(detector_ms)
                         processed+=1
                         frame_record={"frame":index,"seconds":float(offset),"detections":[asdict(d) for d in proposals]}
-                        raw_journal.append(frame_record)
+                        if not journal_truncated:raw_journal.append(frame_record)
                         for event in last_result["events"]:
                             exported_event={**event,"seconds":(utc(event["timestamp"])-capture_start).total_seconds()}
                             event_counts[event["kind"]]+=1;recent.append(exported_event)
@@ -179,6 +186,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                         next_export=float(offset)+export_frames_every;sample_count+=1
                     if max_frames is not None and decoded>=max_frames:break
             writer.close();complete=True
+            raw_journal.metadata["truncated"]=journal_truncated
             raw_journal.close(complete=True)
             health=pipeline.health("completed")
             with store.snapshot():
@@ -242,6 +250,8 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
             "decoded_frames":decoded,"inferred_frames":processed,"sample_every":sampling,"wall_seconds":elapsed,
             "processed_inference_fps":processed/elapsed if elapsed else None,"decoded_output_fps":decoded/elapsed if elapsed else None,
             "processed_media_span_seconds":float(last_offset),"source_video":info,"source_sha256":identity,
+            "proposal_journal":{"frames":journal_frames,"max_frames":max_journal_frames,"max_per_frame":journal_limit,
+                "truncated":journal_truncated},
             "outputs_directory":str(destination),"database":str(database or config.path(config.data["storage"]["path"])),
             "event_counts_by_kind":dict(counts),"prepared_drinks":None,"confirmed_handovers":None,"customer_pickups":None,
             "semantic_notice":"Detector/zone motion supports visible transitions and advisory candidates, not validated preparation completion, transfer, customer role or paid sales.",

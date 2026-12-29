@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 from .schema import key, now
 from .storage import SQLiteStore
@@ -28,6 +29,11 @@ def _daily_snapshot(store: SQLiteStore, day: str) -> dict:
     for item in store.scan("occupancy_sessions", day):
         duration_sum += item["duration_seconds"]
         duration_count += 1
+    purged = store.purged_before()
+    if purged and day < purged:
+        preserved = store.daily_aggregate(day)
+        if preserved:
+            occupancy = preserved["occupancy_samples"]
     known = occupancy["occupied"]+occupancy["empty"]
     result = {"date_utc": day, "confirmed_sales_source": "paid_POS_only", "confirmed_sold_units": dict(sales),
               "visual_movements": dict(movement), "reconciliation_statuses": dict(reconciliations),
@@ -36,6 +42,23 @@ def _daily_snapshot(store: SQLiteStore, day: str) -> dict:
               "utilization_method": "sample-weighted known states; unknown excluded",
               "average_completed_occupancy_seconds": duration_sum/duration_count if duration_count else None,
               "payment_notice": "Video alone cannot confirm payment. Alerts require human review."}
+    if purged and day < purged:
+        result["per_frame_records_purged"] = True
+    return result
+
+
+def purge_frames(store: SQLiteStore, before: str, backup: str | Path) -> dict:
+    """Preserve each affected day's aggregate, back up, then delete per-frame records."""
+    cutoff = date.fromisoformat(before).isoformat()
+    if cutoff > datetime.now(timezone.utc).date().isoformat():
+        raise ValueError("Only finished UTC days can be purged; --before cannot be later than today")
+    if Path(backup).exists():
+        raise FileExistsError(f"Backup already exists: {backup}")
+    with store.transaction():
+        for day in store.frame_days(cutoff):
+            daily_report(store, day)
+        result = store.purge_frames(cutoff, Path(backup))
+    store.compact()
     return result
 
 
@@ -54,6 +77,9 @@ def current_status(store: SQLiteStore, camera_id: str) -> dict:
     observation = store.latest("observations", "camera_id", camera_id)
     health = store.latest("health", "camera_id", camera_id)
     tables = sample["tables"] if sample else []
+    if observation and "visible_product_ids" in observation:
+        visible = set(observation["visible_product_ids"])
+        observation["visible_products"] = [t for t in observation["tracks"] if t["track_id"] in visible]
     from .schema import utc
     age = (utc(now())-utc(health["timestamp"])).total_seconds() if health else None
     active = bool(health and sample and observation and health["status"] == "running"

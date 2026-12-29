@@ -11,6 +11,9 @@ def export_predictions(store: SQLiteStore, run_id: str, camera_id: str, all_even
         if not run:
             raise ValueError("Unknown run/camera")
         start = utc(run["start"])
+        purged = store.purged_before()
+        if purged and start.date().isoformat() < purged:
+            raise ValueError(f"Per-frame records before {purged} were purged; export from the purge backup")
         frames, events, reconciliations = [], [], []
         for observation in store.scan_run("observations", run_id, camera_id):
             occupancy = store.get("occupancy", observation["_id"])

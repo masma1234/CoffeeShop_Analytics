@@ -10,10 +10,20 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterator, Protocol
 
-from .schema import canonical, key, now, stamp, utc
+from .schema import canonical, file_hash, key, now, stamp, utc
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 HEAD_FIELDS = ("camera_id", "run_id", "event_id", "alert_id", "id")
+# Written for every processed frame and therefore the only kinds a purge removes.
+PER_FRAME_KINDS = ("frames", "observations", "occupancy", "people_tracks", "product_tracks")
+DUPLICATE_KINDS = ("people_tracks", "product_tracks")  # schema 2 stored every track a second time
+TRACK_CONTEXT = ("age_seconds", "assigned_table", "zone", "zone_entered_at")
+TRIGGERS = {
+    "records_no_update": """CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+      BEGIN SELECT RAISE(ABORT, 'append-only records'); END""",
+    "records_no_delete": """CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
+      BEGIN SELECT RAISE(ABORT, 'append-only records'); END""",
+}
 
 
 class EventStore(Protocol):
@@ -26,6 +36,7 @@ class SQLiteStore:
 
     def __init__(self, path: str | Path, timeout: float = 10, read_only: bool = False):
         path = Path(path)
+        self.path = path
         if read_only:
             if not path.is_file():
                 raise FileNotFoundError(path)
@@ -81,16 +92,14 @@ class SQLiteStore:
             "CREATE INDEX IF NOT EXISTS orders_day ON order_heads(timestamp)",
             """CREATE TABLE IF NOT EXISTS camera_leases (
               camera_id TEXT PRIMARY KEY, owner TEXT NOT NULL, run_id TEXT NOT NULL, expires REAL NOT NULL)""",
-            """CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
-              BEGIN SELECT RAISE(ABORT, 'append-only records'); END""",
-            """CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
-              BEGIN SELECT RAISE(ABORT, 'append-only records'); END""",
+            *TRIGGERS.values(),
         ]
+        rewritten = False
         with self.transaction():
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
             for sql in statements:
                 self.db.execute(sql)
-            if version < SCHEMA_VERSION:
+            if version < 2:
                 for row in self.db.execute("SELECT seq,kind,payload FROM records ORDER BY seq"):
                     self._project(row["seq"], row["kind"], json.loads(row["payload"]))
                 # Earlier versions could contain allocations without the per-track projection.
@@ -98,7 +107,121 @@ class SQLiteStore:
                   SELECT json_extract(r.payload,'$.run_id'),json_extract(r.payload,'$.camera_id'),
                   json_extract(r.payload,'$.track_id'),a.event_id FROM allocations a
                   JOIN records r ON r.kind='events' AND r.id=a.event_id""")
+            if version < SCHEMA_VERSION:
+                rewritten = self._deduplicate_tracks()
                 self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        if rewritten:
+            self.compact()
+
+    def _require_no_worker(self) -> None:
+        if self.db.execute("SELECT 1 FROM camera_leases WHERE expires>?", (time.time(),)).fetchone():
+            raise RuntimeError("A camera worker is active; stop it before changing stored records")
+
+    def _deduplicate_tracks(self) -> bool:
+        """Schema 3: fold per-track records into the frame observation that already holds the track."""
+        legacy = self.db.execute("""SELECT 1 FROM records WHERE kind IN ('people_tracks','product_tracks')
+          OR (kind='observations' AND json_type(payload,'$.visible_products') IS NOT NULL) LIMIT 1""").fetchone()
+        if not legacy:
+            return False
+        self._require_no_worker()
+        moment = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        self.backup(self.path.with_name(f"{self.path.name}.pre-v3-{moment}-{uuid.uuid4().hex[:6]}.bak"))
+        for name in TRIGGERS:
+            self.db.execute(f"DROP TRIGGER {name}")
+        self.db.execute("DELETE FROM heads WHERE kind IN ('people_tracks','product_tracks')")
+        after = 0
+        while rows := self.db.execute("""SELECT seq,id,payload FROM records
+                WHERE kind='observations' AND seq>? ORDER BY seq LIMIT 500""", (after,)).fetchall():
+            for row in rows:
+                payload = json.loads(row["payload"])
+                for track in payload.get("tracks", []):
+                    copy = self.db.execute("""SELECT seq,payload FROM records
+                      WHERE kind IN ('people_tracks','product_tracks') AND id=?""",
+                                           (key(row["id"], track["track_id"]),)).fetchone()
+                    if copy:
+                        stored = json.loads(copy["payload"])
+                        track.update({name: stored.get(name) for name in TRACK_CONTEXT})
+                        self.db.execute("DELETE FROM records WHERE seq=?", (copy["seq"],))
+                visible = payload.pop("visible_products", None)
+                if visible is not None:
+                    payload["visible_product_ids"] = [item["track_id"] for item in visible]
+                self.db.execute("UPDATE records SET payload=? WHERE seq=?", (canonical(payload), row["seq"]))
+            after = rows[-1]["seq"]
+        for statement in TRIGGERS.values():
+            self.db.execute(statement)
+        self._rebuild_heads(DUPLICATE_KINDS)  # anything without a matching observation stays readable
+        return True
+
+    def _rebuild_heads(self, kinds: tuple[str, ...]) -> None:
+        marks = ",".join("?" for _ in kinds)
+        for field in HEAD_FIELDS:
+            self.db.execute(f"""INSERT OR REPLACE INTO heads(kind,field,value,seq)
+              SELECT kind,'{field}',CAST(json_extract(payload,'$.{field}') AS TEXT),max(seq) FROM records
+              WHERE kind IN ({marks}) AND typeof(json_extract(payload,'$.{field}')) IN ('text','integer')
+              GROUP BY 1,3""", kinds)
+
+    def backup(self, destination: Path) -> str:
+        """Copy the committed database to a new file, check it and return its SHA-256."""
+        destination = Path(destination)
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(f"Backup already exists: {destination}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            target = sqlite3.connect(destination)
+            try:
+                source.backup(target)
+                if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("Backup failed its integrity check")
+            finally:
+                target.close()
+        finally:
+            source.close()
+        return file_hash(str(destination))
+
+    def compact(self) -> None:
+        """Return freed pages to the disk; SQLite keeps them otherwise."""
+        self.db.execute("VACUUM")
+
+    def purged_before(self) -> str | None:
+        """First UTC day whose per-frame records are complete, or None when never purged."""
+        return self.db.execute("SELECT max(json_extract(payload,'$.before')) FROM records WHERE kind='purges'").fetchone()[0]
+
+    def frame_days(self, before: str) -> list[str]:
+        marks = ",".join("?" for _ in PER_FRAME_KINDS)
+        rows = self.db.execute(f"""SELECT DISTINCT substr(timestamp,1,10) FROM records
+          WHERE kind IN ({marks}) AND timestamp<? ORDER BY 1""", (*PER_FRAME_KINDS, before))
+        return [row[0] for row in rows]
+
+    def daily_aggregate(self, day: str) -> dict | None:
+        """The stored aggregate that saw the most occupancy samples for that day."""
+        row = self.db.execute("""SELECT payload FROM records WHERE kind='daily_aggregates'
+          AND json_extract(payload,'$.date_utc')=?
+          ORDER BY json_extract(payload,'$.occupancy_samples.occupied')
+            +json_extract(payload,'$.occupancy_samples.empty')
+            +json_extract(payload,'$.occupancy_samples.unknown') DESC, seq DESC LIMIT 1""", (day,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def purge_frames(self, before: str, backup: Path) -> dict:
+        """Delete per-frame records captured before a UTC day, after a verified backup."""
+        with self.transaction():
+            self._require_no_worker()
+            digest = self.backup(backup)
+            marks = ",".join("?" for _ in PER_FRAME_KINDS)
+            selection = f"kind IN ({marks}) AND timestamp<?"
+            arguments = (*PER_FRAME_KINDS, before)
+            removed = {row[0]: row[1] for row in self.db.execute(
+                f"SELECT kind,count(*) FROM records WHERE {selection} GROUP BY kind", arguments)}
+            self.db.execute("DROP TRIGGER records_no_delete")
+            self.db.execute(f"DELETE FROM heads WHERE seq IN (SELECT seq FROM records WHERE {selection})", arguments)
+            self.db.execute(f"DELETE FROM records WHERE {selection}", arguments)
+            self.db.execute(TRIGGERS["records_no_delete"])
+            self._rebuild_heads(PER_FRAME_KINDS)
+            timestamp = now()
+            audit = {"timestamp": timestamp, "before": before, "removed": removed,
+                     "backup": str(Path(backup).resolve()), "backup_sha256": digest}
+            self.append("purges", key(audit), timestamp, audit)
+        return audit
 
     @contextmanager
     def transaction(self) -> Iterator[None]:

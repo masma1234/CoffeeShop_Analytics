@@ -148,7 +148,10 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
                 "utilization_percent":100*times["occupied"]/known if known else None,
                 "observed_occupied_to_empty_transitions":transitions[(camera,table)]})
         watermarks = {k:store.watermark(k) for k in ["events","occupancy","orders","traffic_reviews","frames"]}
-    return {"business_date":day,"timezone":timezone,"business_day_start_hour":start_hour,
+    purged=store.purged_before()
+    purge_notice={} if not purged or stamp(start)[:10]>=purged else {"per_frame_records_purged_before":purged,
+        "purge_notice":"Occupancy and coverage for purged days are not recomputable here; use the stored daily aggregates."}
+    return {**purge_notice,"business_date":day,"timezone":timezone,"business_day_start_hour":start_hour,
         "utc_start":stamp(start),"utc_end_exclusive":stamp(end),"duration_seconds":end_s-start_s,
         "camera_id":camera_id,"run_id":run_id,"data_watermarks":watermarks,"hourly":hours,
         "traffic":{"person_entered":counts["person_entered"],"person_exited":counts["person_exited"],

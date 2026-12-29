@@ -71,6 +71,7 @@ def parser() -> argparse.ArgumentParser:
     video.add_argument("--event-labels")
     video.add_argument("--export-frames-every", type=float, help="Optional annotation JPEG interval")
     video.add_argument("--max-export-frames", type=int, default=100, help="Annotation JPEG cap, up to 10000")
+    video.add_argument("--max-journal-frames", type=int, default=100000, help="Inferred frames whose raw proposals are journaled")
     frame_eval = sub.add_parser("evaluate-video-frames", help="Evaluate reviewed YOLO labels for exported review frames")
     frame_eval.add_argument("--review-directory", required=True)
     frame_eval.add_argument("--labels-dir", required=True)
@@ -144,6 +145,9 @@ def parser() -> argparse.ArgumentParser:
     split.add_argument("--manifest", required=True)
     split.add_argument("--seed", default="42")
     sub.add_parser("prune-evidence")
+    purge = sub.add_parser("purge-frames", help="Back up, then delete per-frame records before a UTC day; keeps events, POS and aggregates")
+    purge.add_argument("--before", required=True, help="First UTC day to keep, YYYY-MM-DD; there is no default retention period")
+    purge.add_argument("--backup", required=True, help="New file for the verified database copy taken before deleting")
     promote = sub.add_parser("promote")
     promote.add_argument("--evaluation", required=True)
     promote.add_argument("--dataset-audit", required=True)
@@ -188,7 +192,7 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         return review_video(config,args.source,args.directory,args.camera,args.run_id,args.start,
             database=args.db,sample_every=args.sample_every,max_frames=args.max_frames,
             fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every,
-            max_export_frames=args.max_export_frames)
+            max_export_frames=args.max_export_frames,max_journal_frames=args.max_journal_frames)
     if cmd == "evaluate-video-frames":
         from .review_labels import evaluate_review_frames
         return evaluate_review_frames(args.review_directory,args.labels_dir,args.classes,args.labels_reviewed)
@@ -241,6 +245,9 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
     if cmd == "reconcile":
         from .reconciliation import reconcile
         return reconcile(store, config.data["pos"])
+    if cmd == "purge-frames":
+        from .reporting import purge_frames
+        return purge_frames(store, args.before, args.backup)
     if cmd == "report":
         from .reporting import daily_report
         return daily_report(store, args.date)

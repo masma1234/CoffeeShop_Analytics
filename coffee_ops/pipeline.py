@@ -202,20 +202,17 @@ class Pipeline:
             self.store.append("frames", frame_id, timestamp, {"run_id": self.run_id, "camera_id": self.camera_id, "frame": frame_index, "input_hash": key([asdict(d) for d in detections]), "reliable": reliable,
                                                   "camera_motion": camera_motion, "doubtful_people": len(doubtful)})
             self.store.append("occupancy", frame_id, timestamp, snapshot)
-            observations = {"camera_id": self.camera_id, "run_id": self.run_id, "timestamp": timestamp,
-                            "tracks": [asdict(t) for t in tracks],
-                            "visible_products": [asdict(t) for t in tracks if not t.missed and self.config.catalog[t.class_id]["kind"] == "product"]}
-            self.store.append("observations", frame_id, timestamp, observations)
+            records = []
             for t in tracks:
-                kind = self.config.catalog[t.class_id]["kind"]
-                if kind in {"person", "product"}:
-                    state = self.engine.tracks.get(t.track_id)
-                    self.store.append("people_tracks" if kind == "person" else "product_tracks", key(frame_id, t.track_id), timestamp,
-                                      {**asdict(t), "run_id": self.run_id, "camera_id": self.camera_id,
-                                       "timestamp": timestamp, "age_seconds": ts-t.created_at,
-                                       "assigned_table": state.assigned_table if state else None,
-                                       "zone": state.stable if state else None,
-                                       "zone_entered_at": state.candidate_since if state else None})
+                state = self.engine.tracks.get(t.track_id)
+                records.append({**asdict(t), "age_seconds": ts-t.created_at,
+                                "assigned_table": state.assigned_table if state else None,
+                                "zone": state.stable if state else None,
+                                "zone_entered_at": state.candidate_since if state else None})
+            observations = {"camera_id": self.camera_id, "run_id": self.run_id, "timestamp": timestamp, "tracks": records,
+                            "visible_product_ids": [t.track_id for t in tracks if not t.missed
+                                                    and self.config.catalog[t.class_id]["kind"] == "product"]}
+            self.store.append("observations", frame_id, timestamp, observations)
             for event in events:
                 # Crossings are confirmed after dwell; aggregate by capture-event time.
                 self.store.append("events", event["event_id"], event["timestamp"], event)
