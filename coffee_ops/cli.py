@@ -69,7 +69,8 @@ def parser() -> argparse.ArgumentParser:
     video.add_argument("--max-frames", type=int)
     video.add_argument("--fixture-detections", help="Explicit synthetic test adapter; never a model fallback")
     video.add_argument("--event-labels")
-    video.add_argument("--export-frames-every", type=float, help="Optional annotation JPEG interval, at most 100 frames")
+    video.add_argument("--export-frames-every", type=float, help="Optional annotation JPEG interval")
+    video.add_argument("--max-export-frames", type=int, default=100, help="Annotation JPEG cap, up to 10000")
     frame_eval = sub.add_parser("evaluate-video-frames", help="Evaluate reviewed YOLO labels for exported review frames")
     frame_eval.add_argument("--review-directory", required=True)
     frame_eval.add_argument("--labels-dir", required=True)
@@ -126,6 +127,12 @@ def parser() -> argparse.ArgumentParser:
     model_eval = sub.add_parser("evaluate-model")
     model_eval.add_argument("--data", required=True)
     model_eval.add_argument("--split", choices=["val", "test"], default="test")
+    model_eval.add_argument("--camera", help="Camera whose class thresholds apply; default first")
+    pilot = sub.add_parser("pilot-evaluate", help="Pooled evaluation of many labelled sessions")
+    pilot.add_argument("--manifest", required=True)
+    pilot.add_argument("--output", dest="directory", required=True, help="New report directory")
+    pilot.add_argument("--bootstrap", type=int, default=1000)
+    pilot.add_argument("--seed", type=int, default=42)
     extract = sub.add_parser("extract-frames")
     extract.add_argument("--video", required=True)
     extract.add_argument("--directory", required=True)
@@ -163,6 +170,11 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         for warning in report["warnings"]:
             logging.getLogger("coffee_ops").warning(warning)
         return report
+    if cmd == "pilot-evaluate":
+        from .pilot_evaluation import evaluate_sessions
+        report = evaluate_sessions(config, args.manifest, args.directory, args.bootstrap, args.seed)
+        return {"report": str(Path(args.directory) / "report.json"), "sessions": len(report["sessions"]),
+                "pooled": report["pooled"], "limitations": report["limitations"]}
     if cmd == "serve":
         import os
         from .api import serve
@@ -175,7 +187,8 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         from .video_review import review_video
         return review_video(config,args.source,args.directory,args.camera,args.run_id,args.start,
             database=args.db,sample_every=args.sample_every,max_frames=args.max_frames,
-            fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every)
+            fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every,
+            max_export_frames=args.max_export_frames)
     if cmd == "evaluate-video-frames":
         from .review_labels import evaluate_review_frames
         return evaluate_review_frames(args.review_directory,args.labels_dir,args.classes,args.labels_reviewed)
@@ -267,7 +280,7 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         return {"records": count, "file": args.file, "purpose": "Human review and labeling queue; not automatic training labels"}
     if cmd in {"evaluate", "evaluate-model"}:
         from .evaluation import evaluate, model_evaluate
-        result = evaluate(read_json(args.truth), read_json(args.predictions)) if cmd == "evaluate" else model_evaluate(config, args.data, args.split)
+        result = evaluate(read_json(args.truth), read_json(args.predictions)) if cmd == "evaluate" else model_evaluate(config, args.data, args.split, args.camera)
         if cmd == "evaluate":
             result.update({"ground_truth_sha256": file_hash(args.truth), "predictions_sha256": file_hash(args.predictions)})
             truth = read_json(args.truth)
@@ -305,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileExistsError(f"Output artifact already exists: {output}")
             output.parent.mkdir(parents=True, exist_ok=True)
         config = Config.load(args.config)
-        pure_commands = {"check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
+        pure_commands = {"pilot-evaluate", "check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
         if args.command not in pure_commands:
             store = SQLiteStore(args.db or config.path(config.data["storage"]["path"]))
         result = dispatch(args, config, store)

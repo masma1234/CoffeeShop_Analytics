@@ -8,6 +8,8 @@ from typing import Any
 from .evaluation import evaluate,match
 from .schema import Detection,file_hash
 
+MAX_REVIEW_FRAMES=10000
+
 
 def evaluate_review_frames(directory,labels_directory,classes_file,labels_reviewed=False):
     if not labels_reviewed:raise ValueError("Review all target labels, then explicitly pass --labels-reviewed")
@@ -17,7 +19,7 @@ def evaluate_review_frames(directory,labels_directory,classes_file,labels_review
     if not isinstance(manifest.get("source_sha256"),str) or not manifest["source_sha256"]:
         raise ValueError("Annotation manifest requires a source identity")
     rows=manifest["frames"]
-    if not rows or len(rows)>100:raise ValueError("Expected 1..100 exported annotation frames")
+    if not rows or len(rows)>MAX_REVIEW_FRAMES:raise ValueError(f"Expected 1..{MAX_REVIEW_FRAMES} exported annotation frames")
     frame_ids=[row["frame"] for row in rows]
     if any(type(fid) is not int or fid<0 for fid in frame_ids) or len(set(frame_ids))!=len(frame_ids):
         raise ValueError("Annotation frame IDs must be unique nonnegative integers")

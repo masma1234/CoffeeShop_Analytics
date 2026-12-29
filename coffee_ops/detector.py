@@ -165,7 +165,7 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
 
 class YOLODetector:
     """Historical public name; preserves the worker protocol for configured backends."""
-    def __init__(self, config: Config, camera_id: str):
+    def __init__(self, config: Config, camera_id: str, proposal_floor: float | None = None):
         self.metadata = validate_metadata(config)
         cfg = config.data["model"]
         self.timeout = cfg["inference_timeout_seconds"]
@@ -179,7 +179,7 @@ class YOLODetector:
         self.connection, child = ctx.Pipe()
         # Both backends report every proposal at or above this floor. Acceptance,
         # doubt and second-pass association are decided by the pipeline.
-        floor = config.proposal_floor(camera_id)
+        floor = config.proposal_floor(camera_id) if proposal_floor is None else proposal_floor
         names={cid:c["name"] for cid,c in config.catalog.items()}
         arguments: tuple[Any, ...]
         target: Callable[..., None]

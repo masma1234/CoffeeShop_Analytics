@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import json
 from pathlib import Path
 
 import numpy as np
@@ -194,20 +195,76 @@ def evaluate(ground_truth: dict, predictions: dict) -> dict:
     return result
 
 
-def model_evaluate(config: Config, data: str, split: str = "test") -> dict:
-    from .detector import validate_metadata
-    from ultralytics import YOLO
+def _labelled_images(config: Config, data: str, split: str):
+    """(image, label) pairs from a YOLO data.yaml or a dataset manifest (.json)."""
+    path = Path(data).resolve()
+    names = {cid: item["name"] for cid, item in config.catalog.items()}
+    if path.suffix.lower() == ".json":
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        declared = {int(k): v for k, v in manifest["classes"].items()}
+        pairs = [(path.parent / r["image"], path.parent / r["label"]) for r in manifest["images"] if r["split"] == split]
+    else:
+        import yaml
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        declared = dict(enumerate(spec["names"])) if isinstance(spec["names"], list) else spec["names"]
+        folder = path.parent / spec.get("path", ".") / spec[split]
+        images = sorted(p for p in folder.rglob("*") if p.suffix.lower() in {".jpg", ".jpeg", ".png"})
+        pairs = []
+        for image in images:
+            parts = list(image.relative_to(path.parent / spec.get("path", ".")).parts)
+            if "images" not in parts:
+                raise ValueError("YOLO layout needs an 'images' folder with a matching 'labels' folder")
+            parts[parts.index("images")] = "labels"
+            pairs.append((image, (path.parent / spec.get("path", ".") / Path(*parts)).with_suffix(".txt")))
+    if any(names.get(cid) != name for cid, name in declared.items()):
+        raise ValueError("Dataset class names/IDs differ from the configuration")
+    if not pairs:
+        raise ValueError(f"No images in split {split}")
+    return declared, pairs
+
+
+def model_evaluate(config: Config, data: str, split: str = "test", camera_id: str | None = None) -> dict:
+    """Score the configured detector backend on labelled images; no Ultralytics needed for RT-DETR."""
+    import time
+    import cv2
+    from .detector import YOLODetector, validate_metadata
+    from .pilot_evaluation import detection_stats, detection_summary
     metadata = validate_metadata(config)
     if not Path(data).is_file():
         raise FileNotFoundError(data)
-    model = YOLO(str(config.path(config.data["model"]["weights"])))
-    if model.names != {cid: c["name"] for cid, c in config.catalog.items()}:
-        raise ValueError("Model class names/IDs mismatch")
-    metrics = model.val(data=data, split=split, device=config.data["model"]["device"], plots=False)
-    p, r = float(metrics.box.mp), float(metrics.box.mr)
-    return {"timestamp": now(), "model": metadata, "dataset_yaml_sha256": file_hash(data),
-            "split": split, "detection": {"precision": p, "recall": r, "f1": 2*p*r/(p+r) if p+r else 0,
-            "mAP50": float(metrics.box.map50), "mAP50_95": float(metrics.box.map),
-            "per_class": metrics.summary()}, "speed_ms": metrics.speed,
+    classes, pairs = _labelled_images(config, data, split)
+    classes = {cid: name for cid, name in classes.items() if config.catalog[cid]["enabled"]}
+    camera_id = camera_id or config.data["cameras"][0]["id"]
+    detector = YOLODetector(config, camera_id, proposal_floor=.001)
+    frames, latencies = [], []
+    try:
+        for index, (image_path, label_path) in enumerate(pairs):
+            image = cv2.imread(str(image_path))
+            if image is None:
+                raise ValueError(f"Unreadable image: {image_path}")
+            if not label_path.is_file():
+                raise FileNotFoundError(f"Missing label (use an empty file for a verified negative): {label_path}")
+            height, width = image.shape[:2]
+            truth = []
+            for line in label_path.read_text(encoding="utf-8").split("\n"):
+                if not line.strip():
+                    continue
+                cid, cx, cy, w, h = map(float, line.split())
+                if int(cid) in classes:
+                    truth.append({"class_id": int(cid), "bbox": [(cx-w/2)*width, (cy-h/2)*height,
+                                                                 (cx+w/2)*width, (cy+h/2)*height]})
+            started = time.perf_counter()
+            detector.detect(image, index)
+            latencies.append((time.perf_counter()-started)*1000)
+            frames.append((index, truth, [{"class_id": d.class_id, "bbox": list(d.bbox), "confidence": d.confidence}
+                                          for d in detector.last_raw_detections]))
+    finally:
+        detector.close()
+    thresholds = {cid: config.threshold(cid, camera_id) for cid in classes}
+    stats, _ = detection_stats(frames, classes, thresholds)
+    return {"timestamp": now(), "model": metadata, "dataset_yaml_sha256": file_hash(data), "split": split,
+            "images": len(frames), "thresholds": {classes[c]: t for c, t in thresholds.items()},
+            "detection": detection_summary([stats], classes),
+            "speed_ms": {"p50": float(np.percentile(latencies, 50)), "p95": float(np.percentile(latencies, 95))},
             "provenance": {"kind": "model_validation_requires_dataset_audit"},
             "promotion_eligible": False}

@@ -17,6 +17,7 @@ from .detector import FixtureDetector,YOLODetector
 from .pipeline import Pipeline
 from .resources import ResourceMonitor
 from .review_exports import DetectionJournal,event_rows,frame_rows,stream_json
+from .review_labels import MAX_REVIEW_FRAMES
 from .schema import Detection,file_hash,stamp,utc
 from .storage import SQLiteStore
 from .video_io import PTSVideoInput,PTSVideoWriter
@@ -90,13 +91,15 @@ def prepare_video(source,directory,model_directory=None,device="cpu",thresholds=
 
 
 def review_video(config,source,directory,camera_id,run_id,start,*,database=None,sample_every=None,
-                 max_frames=None,fixture=None,event_labels=None,export_frames_every=None):
+                 max_frames=None,fixture=None,event_labels=None,export_frames_every=None,max_export_frames=100):
     destination=Path(directory).resolve();source=Path(source).resolve();capture_start=utc(start)
     if destination.exists():raise FileExistsError("Output directory exists; preserve it and choose a new directory")
     camera=config.camera(camera_id);sampling=sample_every if sample_every is not None else camera["sample_every"]
     if type(sampling) is not int or sampling<1:raise ValueError("sample-every must be a positive integer")
     if max_frames is not None and (type(max_frames) is not int or max_frames<1):raise ValueError("max-frames must be positive")
     if export_frames_every is not None:number(export_frames_every,"frame export interval",.001)
+    if type(max_export_frames) is not int or not 1<=max_export_frames<=MAX_REVIEW_FRAMES:
+        raise ValueError(f"max-export-frames must be 1..{MAX_REVIEW_FRAMES}")
     info=probe_video(source)
     if (info["width"],info["height"])!=(camera["width"],camera["height"]):raise ValueError("Video dimensions differ from calibration; prepare/recalibrate this video")
     identity=file_hash(str(source));source_stat=source.stat()
@@ -165,7 +168,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                         "raw_detections":[asdict(d) for d in proposals],"accepted_detections":[asdict(d) for d in detections],"tracks":last_result.get("tracks",[]) if sampled else [],
                         "events":[e["event_id"] for e in last_result.get("events",[])] if sampled else []}
                     journal.write(json.dumps(row,allow_nan=False)+"\n")
-                    if export_frames_every is not None and sampled and float(offset)>=next_export and sample_count<100:
+                    if export_frames_every is not None and sampled and float(offset)>=next_export and sample_count<max_export_frames:
                         import cv2
                         frames_dir=destination/"annotation_frames";frames_dir.mkdir(exist_ok=True)
                         image_name=f"frame-{index:08d}.jpg"
