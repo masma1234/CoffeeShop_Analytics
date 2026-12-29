@@ -115,7 +115,8 @@ Each `observations` record holds every track of one frame once, including
 `age_seconds`, `assigned_table`, `zone` and `zone_entered_at`, plus
 `visible_product_ids`. `pos_raw` keeps each source row untouched under `payload`;
 `pos_quarantine` lists rows set aside for an unmapped SKU. `capture_gaps` records an
-interruption of live capture. `purges` is the audit trail of `purge-frames`. Allocation tables enforce one visual event per allocation and
+interruption of live capture. A `frames` record lists `uncertain_zones` and
+`uncertain_lines` when a borderline person covers them. `purges` is the audit trail of `purge-frames`. Allocation tables enforce one visual event per allocation and
 one sold unit per track. Database history grows on disk; active tracking, decoder
 queue and runtime sample memory are bounded. Offline evaluation/export loads the
 selected dataset and is not intended as a bounded streaming service.

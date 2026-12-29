@@ -88,7 +88,9 @@ def current_status(store: SQLiteStore, camera_id: str) -> dict:
     if not active:
         tables = [{**t, "status": "unknown", "people": None, "full": False, "confidence": 0} for t in tables]
     known = sum(t["status"] != "unknown" for t in tables)
-    return {"camera_id": camera_id, "as_of": sample["timestamp"] if sample else None,
+    frame = store.latest("frames", "camera_id", camera_id) if active else None  # None: nothing is known now
+    uncertain = {f"uncertain_{k}": None if frame is None else frame.get(f"uncertain_{k}", []) for k in ("zones", "lines")}
+    return {**uncertain,"camera_id": camera_id, "as_of": sample["timestamp"] if sample else None,
             "tables": tables, "empty_tables": sum(t["status"] == "empty" for t in tables),
             "occupied_tables": sum(t["status"] == "occupied" for t in tables),
             "full_tables": sum(t["full"] for t in tables),

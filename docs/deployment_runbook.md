@@ -32,8 +32,16 @@ Settings that change behavior, all optional:
 | `pos.unmapped_sku` | `reject` | `quarantine` sets the row aside and imports the rest |
 
 A person proposal scored between half of `rules.low_confidence` and its class
-threshold marks the table zones it stands in as unknown. It does not affect
-crossing counts or other zones.
+threshold, and that no live track explains, casts doubt where it is:
+
+- a table zone containing it becomes unknown, unless a confirmed person is at it;
+- a counter or pickup zone containing it is listed in `uncertain_zones`, under the
+  same confirmed-person rule;
+- a door line its box covers is listed in `uncertain_lines`, and that time is left
+  out of the observed traffic time (`uncertain_door_seconds` in business reports).
+
+Tracked crossings and product events are still recorded. Status shows the current
+`uncertain_zones` and `uncertain_lines`, or null when nothing is being observed.
 
 The tracker was exercised on synthetic scenes at 5 and 10 processed frames per
 second. Below 5 is untested, so keep `sample_every` high enough to stay at 5 or

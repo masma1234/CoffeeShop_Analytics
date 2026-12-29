@@ -26,6 +26,14 @@ def intersection_fraction(a: tuple, b: tuple, line: dict) -> float | None:
     return t if 0 <= t <= 1 and 0 <= u <= 1 else None
 
 
+def box_meets_line(box: tuple, line: dict) -> bool:
+    """True when the box covers any part of the finite calibrated segment."""
+    x1, y1, x2, y2 = box
+    corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+    return any(x1 <= x <= x2 and y1 <= y <= y2 for x, y in (line["start"], line["end"])) or any(
+        intersection_fraction(a, b, line) is not None for a, b in zip(corners, corners[1:] + corners[:1]))
+
+
 @dataclass
 class CrossingState:
     point: tuple

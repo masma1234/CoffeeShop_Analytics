@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from .config import Config
 from .schema import Observation, key, stamp
-from .traffic import TrafficEngine
+from .traffic import TrafficEngine, box_meets_line
 from .product_evidence import ProductEvidenceEngine
 from .zones import TableState, assign, contains
 
@@ -32,6 +32,7 @@ class EventEngine:
         self.rules = config.data["rules"]
         self.tables = {z["id"]: TableState(z, self.rules) for z in self.zones if z["kind"] == "table"}
         self.tracks: dict[int, ZoneTrack] = {}
+        self.doubt: dict[str, list[str]] = {"zones": [], "lines": []}  # where the last frame is uncertain
         self.zone_kinds = {z["id"]: z["kind"] for z in self.zones}
         self.traffic = TrafficEngine(config, camera_id, run_id)
         self.product_evidence = ProductEvidenceEngine(config,camera_id,run_id)
@@ -59,7 +60,10 @@ class EventEngine:
 
     def update(self, tracks: list[Observation], ts: float, frame: int, reliable: bool = True,
                doubtful_people: list | None = None) -> tuple[list[dict], list[dict]]:
+        """doubtful_people: boxes of borderline person proposals that no live track explains."""
         events = self.traffic.update(tracks, ts, frame, reliable)
+        boxes = doubtful_people or []
+        points = [((b[0]+b[2])/2, (b[1]+b[3])/2) for b in boxes]
         confirmed = [t for t in tracks if t.hits >= self.config.data["tracker"]["min_hits"]]
         # Products use center points; configure table polygons around seated people, not just tabletops.
         table_zones = [z for z in self.zones if z["kind"] == "table"]
@@ -100,7 +104,7 @@ class EventEngine:
                     events.append(self._event("disappeared", tid, state, frame, ts, state.stable, None))
                 del self.tracks[tid]
         events.extend(self.product_evidence.update(confirmed,self.tracks,list(events),ts,frame,reliable))
-        states = []
+        states, doubtful_zones = [], []
         for zid, table in self.tables.items():
             members = [t for t in confirmed if assignments[t.track_id] == zid]
             people = [t for t in members if self.config.catalog[t.class_id]["kind"] == "person"]
@@ -109,7 +113,18 @@ class EventEngine:
                             contains(table.zone["polygon"], t.center) and assignments[t.track_id] is None for t in confirmed)
             person_detection_enabled = any(c["enabled"] and c["kind"] == "person" for c in self.config.catalog.values())
             # A weak person here blocks "empty"; a confidently seen one already answers the question.
-            doubt = not people and any(contains(table.zone["polygon"], point) for point in doubtful_people or [])
+            doubt = not people and any(contains(table.zone["polygon"], point) for point in points)
+            if doubt:
+                doubtful_zones.append(zid)
             states.append(table.update(ts, people, products,
                                        reliable and not ambiguous and not doubt and person_detection_enabled))
+        # Counters and pickup points follow the table rule: a confident person there answers it.
+        for zone in self.zones:
+            if zone["kind"] in {"counter", "pickup"} and any(contains(zone["polygon"], p) for p in points) and not any(
+                    self.config.catalog[t.class_id]["kind"] == "person" and contains(zone["polygon"], t.center)
+                    for t in confirmed):
+                doubtful_zones.append(zone["id"])
+        # A borderline person across a door may have crossed uncounted. Tracked crossings are kept.
+        self.doubt = {"zones": doubtful_zones, "lines": [line["id"] for line in self.traffic.lines
+                                                         if any(box_meets_line(b, line) for b in boxes)]}
         return events, states

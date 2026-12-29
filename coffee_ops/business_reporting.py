@@ -112,6 +112,7 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
         prior_frames: dict[str, dict] = {}
         run_gates: dict[tuple[str, str], float | None] = {}
         covered_cameras: set[str] = set()
+        uncertain_door_seconds = 0.
         for frame in store.between("frames",stamp(start-timedelta(seconds=max_observation_gap)),stamp(end),camera_id,run_id):
             camera,run=frame["camera_id"],frame["run_id"]
             gate_key=(camera,run)
@@ -131,6 +132,9 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
                 interval_start=utc(previous_frame["_timestamp"]).timestamp();interval_end=utc(frame["_timestamp"]).timestamp()
                 if 0<interval_end-interval_start<=gap:
                     interval_start,interval_end=max(interval_start,start_s),min(interval_end,end_s)
+                    if frame.get("uncertain_lines") or previous_frame.get("uncertain_lines"):
+                        uncertain_door_seconds+=max(0.,interval_end-interval_start)
+                        interval_end=interval_start  # a door may have been crossed unseen: not observed
                     while interval_start<interval_end:
                         index=min(len(hours)-1,int((interval_start-start_s)//3600))
                         bucket_end=min(interval_end,start_s+(index+1)*3600)
@@ -159,9 +163,10 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
                    "in_store_occupancy_estimate":None,"roles":"unknown",
                    "excluded_after_review":dict(excluded_traffic),
                    "observed_camera_seconds":sum(h["traffic_observed_camera_seconds"] for h in hours),
+                   "uncertain_door_seconds":uncertain_door_seconds,
                    "calibrated_cameras_with_frames":sorted(covered_cameras),
                    "sampling_coverage_fraction":sum(h["traffic_observed_camera_seconds"] for h in hours)/(len(covered_cameras)*(end_s-start_s)) if covered_cameras else None,
-                   "coverage_notice":"Reliable adjacent sampled frames with configured lines/person detection; not a guarantee every crossing was observable. Zero counts without coverage are not verified zero traffic.",
+                   "coverage_notice":"Reliable adjacent sampled frames with configured lines/person detection and no borderline person across a line; not a guarantee every crossing was observable. Zero counts without coverage are not verified zero traffic.",
                    "notice":"Crossings are not globally unique customers; initial occupancy and unseen doors are unknown."},
         "tables":tables,"visual_product_events":dict(products),"confirmed_sold_units":dict(sales),
         "confirmed_sales_source":"paid_POS_only","max_observation_gap_seconds":max_observation_gap,

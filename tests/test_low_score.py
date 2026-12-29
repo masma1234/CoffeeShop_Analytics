@@ -4,8 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from coffee_ops.business_reporting import business_report
 from coffee_ops.config import Config
 from coffee_ops.pipeline import Pipeline
+from coffee_ops.reporting import current_status
 from coffee_ops.schema import Detection
 from coffee_ops.storage import SQLiteStore
 
@@ -51,6 +53,73 @@ class BorderlinePerson(Case):
     def test_one_weak_false_positive_does_not_blank_the_frame(self):
         self.pipeline().process(0, 0, [Detection(1, CUP_AT_SHELF, .12)])
         self.assertEqual(self.reliability(), [True])
+
+
+DOOR = {"id": "door", "start": [200, 130], "end": [300, 130], "inside_side": "positive", "anchor": "center",
+        "hysteresis_pixels": 5, "dwell_seconds": .2, "max_gap_seconds": 1}
+AT_DOOR, IN_T1 = (250, 90, 280, 170), (40, 20, 70, 80)
+AT_COUNTER, AT_PICKUP = (140, 150, 170, 220), (195, 160, 220, 220)
+
+
+def weak(box):
+    return Detection(0, box, .45)
+
+
+class DoubtAtDoorsAndCounters(Case):
+    def scene(self):
+        base = Config.load(ROOT / "config/example.json")
+        data = copy.deepcopy(base.data)
+        camera = data["cameras"][0]
+        camera["crossing_lines"] = [DOOR]
+        camera["zones"].append({"id": "pickup", "kind": "pickup",
+                                "polygon": [[190, 140], [225, 140], [225, 240], [190, 240]]})
+        config = Config(data, base.root)
+        config.validate()
+        return Pipeline(config, self.store, "shop", "run", "2026-01-01T00:00:00Z", "synthetic", {"version": "fixture"})
+
+    def doubts(self, key):
+        return [row.get(key, []) for row in self.store.records("frames")]
+
+    def test_a_weak_person_across_the_door_line_makes_that_line_uncertain(self):
+        pipe = self.scene()
+        pipe.process(0, 0, [weak(IN_T1)])
+        pipe.process(1, 1, [weak(AT_DOOR)])
+        self.assertEqual(self.doubts("uncertain_lines"), [[], ["door"]])
+
+    def test_a_weak_person_at_counter_or_pickup_makes_that_zone_uncertain(self):
+        pipe = self.scene()
+        pipe.process(0, 0, [weak(AT_COUNTER)])
+        pipe.process(1, 1, [weak(AT_PICKUP)])
+        self.assertEqual(self.doubts("uncertain_zones"), [["counter"], ["pickup"]])
+        self.assertEqual(self.reliability(), [True, True])
+
+    def test_a_confidently_seen_person_already_answers_for_the_counter(self):
+        pipe = self.scene()
+        for i in range(4):
+            pipe.process(i, i, [Detection(0, (95, 150, 125, 220), .9), weak(AT_COUNTER)])
+        self.assertEqual(self.doubts("uncertain_zones")[-1], [])
+
+    def test_doubt_at_the_door_does_not_drop_someone_elses_crossing(self):
+        pipe, events = self.scene(), []
+        for i, y in enumerate((70, 70, 70, 100, 160, 190, 190, 190)):
+            walker = Detection(0, (200, y - 30, 230, y + 30), .9)
+            events += pipe.process(i, i * .5, [walker, weak(AT_DOOR)])["events"]
+        self.assertEqual([e["kind"] for e in events if e["kind"].startswith("person_e")], ["person_entered"])
+
+    def test_status_names_what_is_uncertain_now(self):
+        pipe = self.scene()
+        pipe.process(0, 0, [weak(AT_DOOR), weak(AT_COUNTER)])
+        self.assertIsNone(current_status(self.store, "shop")["uncertain_lines"])  # not running: all unknown
+        pipe.health("running")
+        status = current_status(self.store, "shop")
+        self.assertEqual((status["uncertain_lines"], status["uncertain_zones"]), (["door"], ["counter"]))
+
+    def test_uncertain_door_time_is_not_counted_as_observed_traffic(self):
+        pipe = self.scene()
+        for i in range(6):
+            pipe.process(i, i, [weak(AT_DOOR)] if i in (2, 3) else [])
+        traffic = business_report(self.store, "2026-01-01")["traffic"]
+        self.assertEqual((traffic["observed_camera_seconds"], traffic["uncertain_door_seconds"]), (2, 3))
 
 
 class LowScoreAssociation(Case):
