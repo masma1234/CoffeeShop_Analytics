@@ -136,3 +136,41 @@ appearing elsewhere, which records an event that did not happen. Of 46 transfers
 it recovered that the final gate loses (recalls 0.76 and 0.60), 45 had three or
 more consecutive misses while the cup moved. These scenes hold one object, so they
 show the cost of a tight gate and not the false handoffs of a wide one.
+
+## Tests and container checks
+
+Code at commit `a1deb2e`.
+
+| Profile | Result |
+|---|---|
+| Windows video, `scripts/check_quality.py` | 9 of 9 checks; 293 passed, none skipped |
+| Linux video image (`Dockerfile`, `video-test`) | 293 run, 3 skipped (CCTV-style clips); egress check passed |
+| Linux RT-DETR image (`Dockerfile.permissive`, `test`) | 9 of 9 checks; 288 passed, 5 skipped (3 CCTV-style clips, 2 YOLO-only); 88% coverage |
+| RT-DETR runtime image, `scripts/verify_container.py` | passed: non-root, read-only root, authenticated health, no outbound network |
+
+The three CCTV-style clip tests need the `ffmpeg` program, which neither image
+contains, so they ran only on Windows. Container dependency locks are unchanged
+from `3f31343`; the images were not scanned again.
+
+## Soak test, 62 minutes
+
+`scripts/soak_test.py`, commit `da37ee8`, CUDA FP16 at 512 px, every frame
+processed, laptop on mains power. Input: a 60 s 1280x720 clip looped at 15 fps,
+made from one public photo with a moving patch and light noise (about 33 tracks).
+No camera or network was involved.
+
+| Measure | Result |
+|---|---:|
+| Frames offered / processed / dropped | 55800 / 51363 / 4437 (8.0 %) |
+| End-to-end frames per second | 13.8 of 15 |
+| Latency, frame offered to stored, p50 / p95 / max | 103 / 136 / 1840 ms |
+| Process memory, peak (first minute) / minutes 11 to 45 / end | 1.19 GB / 0.34 GB / 0.53 GB |
+| GPU memory, device peak | 227 MiB |
+| Database growth | 757 MB, 14.4 KiB per processed frame |
+| Errors in the log | none |
+
+Speed and latency did not degrade as the database grew. Memory showed no steady
+growth, but stepped up in the last five minutes, so one hour does not rule out a
+slow leak. **The laptop did not sustain 15 fps with this scene**; sample at a lower
+rate. At this scene density storage is about 3 GiB per 12 hours at 5 fps and
+8 GiB at the rate measured here.

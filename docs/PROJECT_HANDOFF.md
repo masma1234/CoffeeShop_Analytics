@@ -20,8 +20,12 @@ This section supersedes the 18 November text below where they differ.
   double-labelled, run the pretrained baseline, then the session-level evaluation,
   train only if the errors justify it, choose settings on validation, and run one
   locked test.
+- An independent review of the branch found further gaps, fixed in `a834976` and
+  `a1deb2e`. After them the local gate and container checks passed. The updated
+  GitHub workflow has never run.
 - **Next step:** push and open a pull request only if the owner asks; let GitHub
-  Actions run the updated workflow (new action versions, `ubuntu-24.04`).
+  Actions run the updated workflow (new action versions, `ubuntu-24.04`). Its CPU
+  jobs and images likely skip the three CCTV-style clip tests (no `ffmpeg`).
 
 ## Start here
 
