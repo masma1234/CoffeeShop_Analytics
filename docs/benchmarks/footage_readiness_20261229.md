@@ -139,22 +139,22 @@ mAP needs every low-score proposal, and at that floor the crop merge passes the
 score of a box cut by the crop edge to any larger box around it. The application
 merges only boxes already above their thresholds, as the cup columns do.
 
-Speed: the soak clip offered at 60 fps for 3 minutes per setup, so the rate is
-not capped, each with its thresholds above.
+Speed: the soak clip offered at 20 fps for 3 minutes per setup, above every rate
+reached, each with its thresholds above.
 
 | Setup | Processed fps | Frame to stored p50 / p95 ms | Detector p50 / p95 ms | GPU MiB |
 |---|---:|---:|---:|---:|
-| 512 | 5.7, repeat 6.5 | 131 / 310, repeat 149 / 199 | 94 / 132, repeat 107 / 124 | 227 |
-| 640 | 5.5 | 172 / 229 | 134 / 152 | 273 |
-| 512 plus crop | 3.9 | 241 / 320 | 199 / 239 | 227 |
+| 512 | 13.5, repeat 12.0 | 97 / 122, repeat 107 / 139 | 52 / 60, repeat 59 / 72 | 227 |
+| 640 | 10.3 | 118 / 178 | 67 / 109 | 273 |
+| 512 plus crop | 7.7 | 151 / 195 | 103 / 139 | 227 |
 
-**The laptop was loaded**: 0.9 to 1.8 GB of RAM free and 23 to 53 % CPU before
-each run, mostly other containers. The same 512 setup reached 13.8 fps in the
-soak below, so these rates are not this laptop's capacity; use them to compare
-setups. Two runs of 512 differ by 14 % in rate. In detector time, 640 costs about
-30 to 40 ms more than 512, and a crop roughly doubles it. In this proxy 640 has
-the higher cup F1 and is faster than the crop. A real counter crop must be drawn
-and measured on the cafe camera.
+The laptop had 0.55 to 2.0 GB of RAM free and 16 to 40 % CPU before each run, and
+two runs of 512 differ by 11 % in rate. A first round offered 60 fps and measured
+about half these rates, because decoding the offered frames competed with the
+pipeline; it is not used. In detector time 640 costs about 10 to 15 ms more than
+512, and a crop nearly doubles it. In this proxy 640 has the higher cup F1 and is
+faster than the crop. A real counter crop must be drawn and measured on the cafe
+camera.
 
 ## Ledger growth
 
@@ -340,6 +340,8 @@ the working set the system reports after trimming is far smaller.
 This run was slower than the 13.8 fps soak above. The machine was loaded (1.6 GB
 of RAM free at the start, 0.7 GB at the end, 44 to 70 % CPU, mostly other
 containers), and every stage slowed, including the CPU-only ones: detector p50 77
-against 52 ms, storage p95 38 against 13 ms. The code and transformers also
-changed between the two runs, so this comparison does not rule them out. Repeat
-on the café machine, with nothing else running, before sizing it.
+against 52 ms, storage p95 38 against 13 ms. The 3-minute 512 runs under
+[input size](#counter-crop-and-speed-on-this-laptop) used the same code and
+transformers afterwards and reached detector p50 52 to 59 ms, so load is the
+likely cause. Repeat on the café machine, with nothing else running, before
+sizing it.
