@@ -308,7 +308,38 @@ No camera or network was involved.
 
 Speed and latency did not degrade as the database grew. The memory figure is the
 Windows working set, which the system trims while the model stays loaded. Private
-and committed memory were not measured, so this run neither shows nor rules out a
-leak, and it is not a RAM requirement (a 2-minute trial peaked at 1.95 GB). **The laptop did not sustain 15 fps with this scene**; sample at a lower
+and committed memory were not measured in this run (the next one measures private
+memory), and it is not a RAM requirement (a 2-minute trial peaked at 1.95 GB). **The laptop did not sustain 15 fps with this scene**; sample at a lower
 rate. At this scene density storage is about 3 GiB per 12 hours at 5 fps and
 8 GiB at the rate measured here.
+
+## Private memory, 60-minute soak
+
+`scripts/soak_test.py`, commit `49c0968`, same clip and settings, transformers
+5.25.0. The rule was fixed before the run: median private bytes per minute, first
+15 minutes dropped, least-squares slope.
+
+| Process | First kept minute | Last minute | Slope |
+|---|---:|---:|---:|
+| Application (parent) | 1192 MB | 1193 MB | +1.5 MB per hour |
+| Detector worker | 3446 MB | 3446 MB | +0.5 MB per hour |
+
+No growth worth noting over this hour. One hour does not rule out a slow leak
+across days. Private memory is committed, not resident, but plan for this much:
+the working set the system reports after trimming is far smaller.
+
+| Also measured | Result |
+|---|---:|
+| Frames offered / processed / dropped | 54000 / 28909 / 25091 (46 %) |
+| End-to-end frames per second | 8.0 of 15 |
+| Latency, frame offered to stored, p50 / p95 / max | 148 / 228 / 3817 ms |
+| GPU memory, device peak | 234 MiB |
+| Database growth | 404 MB, 14.0 KiB per processed frame |
+| Errors in the log | none |
+
+This run was slower than the 13.8 fps soak above. The machine was loaded (1.6 GB
+of RAM free at the start, 0.7 GB at the end, 44 to 70 % CPU, mostly other
+containers), and every stage slowed, including the CPU-only ones: detector p50 77
+against 52 ms, storage p95 38 against 13 ms. The code and transformers also
+changed between the two runs, so this comparison does not rule them out. Repeat
+on the café machine, with nothing else running, before sizing it.
