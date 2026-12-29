@@ -102,6 +102,30 @@ A migrated schema 2 database ends at 7.9 KiB per frame. Its daily report, table
 status, visible products and exported frames match the old code; the export gained
 a `reliable` field.
 
+### Why the soak stored 14.4 KiB per frame, not 5.9
+
+Both figures are right for their scene: the 5.9 KiB test had 14 tracks, the soak
+clip about 33. A stored track costs about 320 bytes, so size follows the number
+of objects in view.
+
+| Part of the soak database (757 MB, 51,363 frames) | MB | Share |
+|---|---:|---:|
+| `observations` payload (33.2 tracks per frame) | 560 | 74 % |
+| `events` payload (54,512, noisy because of the synthetic clip) | 32 | 4 % |
+| `occupancy`, `frames`, inventory, alerts, health payloads | 33 | 4 % |
+| Four secondary indexes and `heads_seq` | 30 | 4 % |
+| Unique `(kind, id)` index, row columns, `heads`, page slack | about 100 | 13 % |
+
+Nothing was changed. 18 % of stored tracks are missed-detection carries that
+status and exports read, unconfirmed tracks are 1.5 %, and key names are half of
+each track. Rounding floats would save 11 % of `observations` but change stored
+values. Per 12-hour day per camera:
+
+| Scene | 5 fps | 13.8 fps (rate reached in the soak) |
+|---|---:|---:|
+| 14 tracks | 1.3 GB | 3.7 GB |
+| 33 tracks | 3.2 GB | 8.8 GB |
+
 ## Tracking metrics
 
 IDF1, HOTA, DetA, AssA and identity switches agree with TrackEval 1.3.0 to nine
