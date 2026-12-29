@@ -3,6 +3,28 @@
 Audit started 2026-11-12. Report generated 2026-11-12T22:42:15.821075+00:00. This is a scope and validation
 record; the [README](README.md) is the authoritative overview and setup guide.
 
+## 29 December 2026: footage-ready branch
+
+Branch `fix/footage-ready-20261229`, local. This section supersedes the dated
+material below where they differ. No cafe accuracy has been measured.
+
+| Area | Now | Boundary |
+|---|---|---|
+| Tracking and traffic | Velocity random-walk filter, speed-derived gate, bridging of short missed detections, low-score second pass | Simulation and fixtures only |
+| Camera motion | Comparison with a fixed reference, people masked, `unknown` separate from `still` | Fixtures and generated images |
+| Detector | Zone-limited person doubt, optional counter crops, pixels-per-cup check; `evaluate-model` uses the configured backend | 16 px cup target is a design estimate |
+| Evaluation | `pilot-evaluate`: detection, tracking, events, counts, session-resampled intervals | Waiting for labelled cafe sessions |
+| POS | Terminal mapping, quarantine, untouched source row kept | Synthetic exports only; no real till |
+| Video | Real presentation timestamps, stream-copied trims accepted | Needs PyAV; the CPU-only profile assumes a constant frame rate and rejects trims |
+| Storage | Schema 3 without duplicate tracks, backed-up and audited purge, bounded journals | No retention period chosen |
+| Training | `scripts/train_rtdetr.py` with resume and run manifest | Smoke run only |
+| Live | Clock timestamps, bounded reconnect, recorded gaps | Fake camera only; unvalidated |
+| CUDA | Hash-locked profile without Ultralytics | 30-image parity failed the box IoU criterion on one box |
+
+Known limits: PyAV decoding does not apply rotation metadata, unlike OpenCV, so
+check the orientation of phone recordings. A camera that stays unreadable ends a
+live run with an error.
+
 17 November current status: all four Windows/Linux CPU/video profiles and the
 RT-DETR Linux profile passed nine checks each. The rebuilt RT-DETR image passed
 native/isolation checks and has zero Trivy findings; its SBOM has 94 components.

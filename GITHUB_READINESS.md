@@ -8,6 +8,19 @@ results below are prior evidence, not an automatically successful new CI run.
 This page supersedes earlier current-state instructions. It does not change the
 status or original dates of historical audit evidence.
 
+## 29 December 2026
+
+- On the published head `3f31343` of `audit/deep-clean-20261115`, the four
+  Windows/Linux test jobs and the image vulnerability gate passed. The only failing
+  step was the missing root `LICENSE`. This replaces the earlier statements below
+  about 62 high/critical matches, which describe the original baseline.
+- The local branch `fix/footage-ready-20261229` is not pushed, so GitHub Actions has
+  not run it. It moves the pinned actions to Node 24 releases (checkout v7.0.1,
+  setup-python v7.1.0, upload-artifact v7.0.2) and pins `ubuntu-24.04`.
+- Still required from the owner: a source license, footage permission and a
+  retention period, acceptance thresholds, the POS export to support, and any
+  publication or deployment.
+
 ## Published source
 
 - Repository: [masma1234/CoffeeShop_Analytics](https://github.com/masma1234/CoffeeShop_Analytics), public.

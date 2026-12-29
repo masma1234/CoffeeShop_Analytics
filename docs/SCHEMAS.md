@@ -103,10 +103,16 @@ observations, occupancy, tracks, events, inventory and alerts. Conflicting repla
 fails instead of silently accepting a different interpretation under the same key.
 
 Record kinds: `runs`, `cameras`, `zones`, `class_catalog`, `model_versions`, `frames`,
-`observations`, `people_tracks`, `product_tracks`, `occupancy`, `occupancy_sessions`,
-`events`, `orders`, `reconciliations`, `inventory_movements`, `alerts`, `feedback`,
-`model_feedback`, `daily_aggregates`, `health`, `failures`, `evaluation_results`,
-`model_registry`. Allocation tables enforce one visual event per allocation and
+`observations`, `occupancy`, `occupancy_sessions`, `events`, `orders`, `pos_raw`,
+`pos_quarantine`, `reconciliations`, `inventory_movements`, `alerts`, `feedback`,
+`traffic_reviews`, `model_feedback`, `daily_aggregates`, `health`, `failures`,
+`capture_gaps`, `purges`, `evaluation_results`, `model_registry`.
+
+Each `observations` record holds every track of one frame once, including
+`age_seconds`, `assigned_table`, `zone` and `zone_entered_at`, plus
+`visible_product_ids`. `pos_raw` keeps each source row untouched under `payload`;
+`pos_quarantine` lists rows set aside for an unmapped SKU. `capture_gaps` records an
+interruption of live capture. `purges` is the audit trail of `purge-frames`. Allocation tables enforce one visual event per allocation and
 one sold unit per track. Database history grows on disk; active tracking, decoder
 queue and runtime sample memory are bounded. Offline evaluation/export loads the
 selected dataset and is not intended as a bounded streaming service.
@@ -116,14 +122,24 @@ is older than 60 seconds. Health uses processing UTC, while observations use cap
 UTC. File POS health is a snapshot status; it cannot detect an external POS outage
 between imports. Failed imports create integration-unavailable alerts.
 
-Version 2 adds indexed `heads`/`order_heads` projections updated atomically with
-records. Migration rebuilds them from version 1 without changing history. A newer
-unknown schema is rejected. Reconciliation uses bounded 200-event transactions and
+Version 2 added indexed `heads`/`order_heads` projections updated atomically with
+records. Version 3 removes the second copy of each track (`people_tracks`,
+`product_tracks`): their fields move into `observations`. Opening a populated
+version 2 database with a writer first writes a full copy next to it, named
+`<database>.pre-v3-<time>-<id>.bak`, and refuses while a camera worker holds a lease.
+Allow free disk space for that copy; delete it when you no longer need it.
+A read-only reader cannot migrate. A newer unknown schema is rejected. Reconciliation uses bounded 200-event transactions and
 indexed candidates. Reports hold a consistent read snapshot during concurrent POS
 changes. Resolved alerts are filtered before pagination. Renewable camera leases
 exclude concurrent workers; expired owners cannot renew a replacement's lease.
 
 Use consistent SQLite backups; copying the file without its active WAL is unsafe.
-Automatic historical retention and distributed coordination are not implemented.
+Nothing is deleted automatically and no retention period is set.
+`purge-frames --before YYYY-MM-DD --backup NEW_FILE` removes `frames`,
+`observations` and `occupancy` records captured before that UTC day. It copies the
+database first, keeps events, POS data and daily aggregates, and appends a `purges`
+audit record. Afterwards, occupancy figures for purged days come from the stored
+daily aggregate; business reports mark purged days; and the purged runs can only be
+exported from the backup. Distributed coordination is not implemented.
 Use local disk, one connection per thread/worker and separate camera IDs. Do not
 place the database on a network filesystem.

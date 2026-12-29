@@ -95,12 +95,12 @@ to bypass the check.
 |---|---|
 | `annotated.mp4` | Review video, every decoded frame retained at source-relative PTS |
 | `frames.jsonl` | Exact original PTS/time base, capture time, raw/accepted detections, sampled tracks and event IDs |
-| `detections.json` | Streaming raw enabled-class proposals at confidence floor 0.001, for AP evaluation |
+| `detections.json` | Raw enabled-class proposals down to confidence 0.001: at most `tracker.max_detections` per frame, for the first `--max-journal-frames` (default 100000) inferred frames; `truncated` says when that limit was reached |
 | `predictions.json` | Streaming tracked-frame/table/event export for the existing evaluation format |
 | `events.json`, `events.csv` | Stable-ID event evidence and status; no paid-sale inference |
 | `processing_summary.json` | Completion/failure, frame counts, latency scope, throughput, resources and unavailable business metrics |
 | `run_manifest.json` | Source hash, config/root/hash, capture start, sampling and provenance |
-| `annotation_frames/`, `annotation_frames.json` | Optional sampled JPEGs, exact frame/time/source/group mapping and image hashes; capped at 100 |
+| `annotation_frames/`, `annotation_frames.json` | Optional sampled JPEGs, exact frame/time/source/group mapping and image hashes; 100 by default, `--max-export-frames` up to 10000 |
 | `annotation_classes.txt` | Enabled class names in the proposed labeling order |
 | `event_labels_template.json` | Source-bound **unreviewed** template; not accepted as ground truth |
 | `error_report.json` | Event error cases and review taxonomy when labels exist; otherwise explicitly awaiting labels |

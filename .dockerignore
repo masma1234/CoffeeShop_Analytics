@@ -16,6 +16,8 @@
 !scripts/*.py
 !tests/
 !tests/*.py
+!tests/data/
+!tests/data/*.json
 !notebooks/
 !notebooks/cafe_model_benchmark.ipynb
 !README.md

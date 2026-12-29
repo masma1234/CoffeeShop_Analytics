@@ -1,0 +1,107 @@
+# Footage-readiness measurements, 29 December 2026
+
+Every number here comes from public photos, synthetic data or simulation.
+**Nothing was measured on cafe footage.** None of it is cafe accuracy.
+
+Hardware: Windows 11, NVIDIA RTX 3050 6 GB laptop GPU (driver 610.60).
+Model: `PekingU/rtdetr_v2_r18vd` revision `5650961749fa93567c0d46fc7f43ea4f9e914107`,
+weights SHA-256 `d18309d0d7ea57048138885c4c6ecfcb1e24506fc6153b94ad484f8ab62c7115`.
+Photos: the frozen 600-image COCO subset (300 calibration, 300 test). The test
+split had already been used to compare three models, so it is a public reference,
+not a fresh held-out set. Raw outputs are under `var/pilot-fixes-20261229/`
+(ignored by Git).
+
+## Locked CUDA runtime
+
+`requirements-lock-cuda-windows.txt`: torch 2.13.0+cu126, torchvision 0.28.0+cu126,
+transformers 5.23.0, no Ultralytics.
+
+### 30-image parity check: failed one criterion
+
+`scripts/verify_gpu_parity.py` compares the application's detector worker (FP16)
+with the 16 November FP16 predictions (torch 2.9.0+cu128, transformers 4.57.6).
+
+| Measure | Result | Criterion |
+|---|---:|---|
+| Matched detections | 61 of 61, none missing or extra | 0 unmatched |
+| Largest score difference | 0.0024 | at most 0.01 |
+| Lowest box IoU | 0.9737 | at least 0.99 |
+| Largest coordinate difference | 0.5 px | recorded |
+
+The check **fails** on box IoU. The lowest box is a bottle about 19 by 50 pixels
+whose edges moved by 0.2 to 0.3 px, about one FP16 step at that coordinate. The
+criterion was not changed. The 17 November CPU parity result does not cover CUDA.
+
+## Public baseline reproduction (512 px)
+
+The original torch 2.9 environment no longer exists, so the run uses the locked
+stack. Person, bottle and cup counts on clean calibration and test photos are
+identical to 16 November; test mAP50-95 is 0.4622 (was 0.4625). The only count
+difference is in the synthetic dim-light stress set: cup true positives 56 (was 58).
+
+Test split, thresholds 0.55 / 0.45 / 0.55:
+
+| Class | TP | FP | FN | Precision | Recall |
+|---|---:|---:|---:|---:|---:|
+| person | 421 | 62 | 134 | 0.872 | 0.759 |
+| bottle | 134 | 54 | 108 | 0.713 | 0.554 |
+| cup | 69 | 21 | 95 | 0.767 | 0.421 |
+
+## Why the 95 cups were missed
+
+`scripts/analyze_misses.py`, sizes in source pixels (small under 32x32, large from 96x96).
+
+| Cause | Small | Medium | Large | Total |
+|---|---:|---:|---:|---:|
+| Correct box scored below 0.55 | 37 | 33 | 7 | 77 |
+| Poorly localized (IoU 0.1 to 0.5) | 9 | 1 | 0 | 10 |
+| No candidate at all | 8 | 0 | 0 | 8 |
+
+Most misses are a scoring problem rather than an unseen object, which is what the
+tracker's low-score second pass addresses. Counting only proposals of 0.1 or more
+(what the second pass can use) gives 73, 11 and 11.
+
+## Input size
+
+Chosen on the calibration split only. Fixed thresholds 0.55/0.45/0.55:
+
+| Size | mAP50-95 | Cup TP / FP | Cup recall | p95 inference ms |
+|---|---:|---:|---:|---:|
+| 512 | 0.474 | 58 / 31 | 0.468 | 36.4 |
+| 640 | 0.530 | 69 / 35 | 0.556 | 37.5 |
+| 800 | 0.514 | 64 / 33 | 0.516 | 51.8 |
+
+640 px was chosen and scored once on the test split: mAP50-95 0.507 against 0.462
+at 512. With each size's own calibration-selected thresholds (640 px: person 0.65,
+bottle 0.50, cup 0.60) test cup true positives are 69 at both sizes, with 20 false
+positives against 21. With the 512 thresholds, 640 px finds 77 cups with 30 false
+positives (recall 0.470 against 0.421, precision 0.720 against 0.767).
+
+The shipped default stays 512 px, because its thresholds are the recorded ones.
+640 px is the setting to try first on cafe validation footage.
+
+## Ledger growth
+
+Synthetic frames with 14 tracks, same input for both versions.
+
+| Version | KiB per processed frame | 12 h per camera at 5 fps |
+|---|---:|---:|
+| Before (schema 2) | 16.2 | 3.25 GiB |
+| After (schema 3) | 5.9 | 1.22 GiB |
+
+A migrated schema 2 database ends at 7.9 KiB per frame. Its daily report, table
+status, visible products and exported frames match the old code; the export gained
+a `reliable` field.
+
+## Tracking metrics
+
+IDF1, HOTA, DetA, AssA and identity switches agree with TrackEval 1.3.0 to nine
+decimals on three recorded cases (`tests/data/tracking_reference.json`).
+
+## Training script smoke run
+
+`scripts/train_rtdetr.py` trained the pretrained checkpoint for one epoch on four
+generated images at 640 px, batch 2, frozen backbone, then resumed for a second.
+Peak allocated GPU memory 674 MiB. This shows the path runs; its scores mean
+nothing. On CPU, a resumed run reproduces an uninterrupted one exactly. CUDA
+training is not bit-for-bit deterministic.

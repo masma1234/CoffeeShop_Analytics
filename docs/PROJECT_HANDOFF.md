@@ -3,6 +3,26 @@
 Prepared 18 November 2026. The verification results below are dated 17 November;
 preparing or publishing this handoff is not a new model evaluation or test run.
 
+## 29 December 2026: footage-ready branch
+
+This section supersedes the 18 November text below where they differ.
+
+- Branch `fix/footage-ready-20261229`, created from `3f31343` on
+  `audit/deep-clean-20261115`. Local commits only: not pushed, not merged.
+- Scope: the engineering list for processing real footage (tracker, traffic,
+  camera motion, split policy, POS, video decoding, detector, evaluation, storage,
+  training script, live mode). Details in
+  [implementation status](../IMPLEMENTATION_STATUS.md); measurements in
+  [the 29 December report](benchmarks/footage_readiness_20261229.md).
+- No cafe footage, labels or real POS export has been supplied. Nothing is cafe
+  accuracy. When footage arrives: confirm rights and retention, write a manifest
+  with file hashes, freeze the split by session, label independently with 20 %
+  double-labelled, run the pretrained baseline, then the session-level evaluation,
+  train only if the errors justify it, choose settings on validation, and run one
+  locked test.
+- **Next step:** push and open a pull request only if the owner asks; let GitHub
+  Actions run the updated workflow (new action versions, `ubuntu-24.04`).
+
 ## Start here
 
 Continue the existing **CoffeeShop_Analytics** Python computer-vision project.
