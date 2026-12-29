@@ -16,6 +16,10 @@ not a fresh held-out set. Raw outputs are under `var/pilot-fixes-20261229/`
 `requirements-lock-cuda-windows.txt`: torch 2.13.0+cu126, torchvision 0.28.0+cu126,
 transformers 5.23.0, no Ultralytics.
 
+`scripts/benchmark_public.py` (the baseline and size sweep below) also needs
+`torchmetrics==1.9.0` and `faster-coco-eval==1.8.0`, which are not in the lock.
+The application does not use them.
+
 ### 30-image parity check: failed one criterion
 
 `scripts/verify_gpu_parity.py` compares the application's detector worker (FP16)
@@ -144,6 +148,8 @@ Code at commit `a1deb2e`.
 | Profile | Result |
 |---|---|
 | Windows video, `scripts/check_quality.py` | 9 of 9 checks; 293 passed, none skipped |
+| Windows CUDA environment, `unittest` | 293 run, 2 skipped (YOLO-only) |
+| Clean local clone, Windows video environment | 293 passed |
 | Linux video image (`Dockerfile`, `video-test`) | 293 run, 3 skipped (CCTV-style clips); egress check passed |
 | Linux RT-DETR image (`Dockerfile.permissive`, `test`) | 9 of 9 checks; 288 passed, 5 skipped (3 CCTV-style clips, 2 YOLO-only); 88% coverage |
 | RT-DETR runtime image, `scripts/verify_container.py` | passed: non-root, read-only root, authenticated health, no outbound network |
@@ -164,13 +170,14 @@ No camera or network was involved.
 | Frames offered / processed / dropped | 55800 / 51363 / 4437 (8.0 %) |
 | End-to-end frames per second | 13.8 of 15 |
 | Latency, frame offered to stored, p50 / p95 / max | 103 / 136 / 1840 ms |
-| Process memory, peak (first minute) / minutes 11 to 45 / end | 1.19 GB / 0.34 GB / 0.53 GB |
+| Working set, peak (first minute) / minutes 11 to 45 / end | 1.19 GB / 0.34 GB / 0.53 GB |
 | GPU memory, device peak | 227 MiB |
 | Database growth | 757 MB, 14.4 KiB per processed frame |
 | Errors in the log | none |
 
-Speed and latency did not degrade as the database grew. Memory showed no steady
-growth, but stepped up in the last five minutes, so one hour does not rule out a
-slow leak. **The laptop did not sustain 15 fps with this scene**; sample at a lower
+Speed and latency did not degrade as the database grew. The memory figure is the
+Windows working set, which the system trims while the model stays loaded. Private
+and committed memory were not measured, so this run neither shows nor rules out a
+leak, and it is not a RAM requirement (a 2-minute trial peaked at 1.95 GB). **The laptop did not sustain 15 fps with this scene**; sample at a lower
 rate. At this scene density storage is about 3 GiB per 12 hours at 5 fps and
 8 GiB at the rate measured here.

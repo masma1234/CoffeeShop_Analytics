@@ -42,6 +42,21 @@ $py = '.\.venv-candidate\Scripts\python.exe'
 & $py -m coffee_ops --config var/clip-setup/config.json pilot-evaluate --manifest sessions.json --output var/evaluation-1
 ```
 
+Those commands run on the CPU. On the NVIDIA laptop use the locked CUDA profile
+instead, and pass the device to `prepare-video`:
+
+```powershell
+py -3.13 scripts/setup_environment.py --cuda --directory .venv-cuda
+$py = '.\.venv-cuda\Scripts\python.exe'
+& $py -m coffee_ops prepare-video --source CLIP.mp4 --directory var/clip-setup --device cuda:0
+```
+
+`prepare-video` does not download a model. It needs the RT-DETRv2-R18 files
+(`config.json`, `preprocessor_config.json`, `model.safetensors`) of
+`PekingU/rtdetr_v2_r18vd` revision `5650961749fa93567c0d46fc7f43ea4f9e914107`,
+weights SHA-256 `d18309d0d7ea57048138885c4c6ecfcb1e24506fc6153b94ad484f8ab62c7115`;
+pass their folder with `--model-dir`.
+
 `pilot-evaluate` scores many independently labelled sessions at once; its manifest
 is described in [data and evaluation](docs/DATA_AND_EVALUATION.md). Stored
 per-frame records are removed only by an explicit, backed-up `purge-frames`
@@ -65,7 +80,7 @@ folder or home repository. Supported locks target Python 3.13, Windows AMD64 and
 Linux x86-64. Other platforms need their own reviewed lock and native-operator test.
 The 17 November storage cleanup retains `.venv-candidate` for CPU/video work.
 The old GPU, notebook, base and disposable CI environments were removed after
-preserving their package inventories. GPU training needs a fresh environment;
+preserving their package inventories. GPU work uses the `--cuda` profile above;
 the retained host compatibility stack still has known dependency findings.
 The separately verified RT-DETR Docker profile remains the recommended runtime.
 
