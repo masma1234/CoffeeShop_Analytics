@@ -1,5 +1,6 @@
 """Edges of the section 3 fixes that the acceptance tests do not reach. Synthetic only."""
 import copy
+import json
 from pathlib import Path
 import queue
 import tempfile
@@ -11,12 +12,14 @@ import cv2
 import numpy as np
 
 from coffee_ops.config import Config
+from coffee_ops.event_engine import EventEngine
 from coffee_ops.motion import CameraMotion
 from coffee_ops.pipeline import Pipeline
 from coffee_ops.pos_adapter import MockPOSAdapter, import_orders
-from coffee_ops.schema import Detection
+from coffee_ops.schema import Detection, Observation
 from coffee_ops.storage import SQLiteStore
 from coffee_ops.video_input import _decode
+from coffee_ops.video_review import prepare_video
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,6 +111,42 @@ class PosEdges(unittest.TestCase):
         config.data["pos"]["terminals"] = {"POS-1": {"camera_id": "shop", "zone_id": "nowhere"}}
         with self.assertRaises(ValueError):
             config.validate()
+
+
+class Defaults(unittest.TestCase):
+    def exit_events(self, **rules):
+        config = example()
+        config.data["rules"].update(rules)
+        config.validate()
+        engine = EventEngine(config, "shop", "run")
+        events = []
+        for i, box in enumerate([(20, 20, 50, 80)] * 2 + [(240, 20, 270, 80)] * 2):
+            events += engine.update([Observation(1, 0, box, .9, 0, i, 3, False, 1)], i, i)[0]
+        return [e["kind"] for e in events]
+
+    def test_possible_unpaid_exit_is_off_unless_enabled(self):
+        self.assertNotIn("possible_unpaid_exit", self.exit_events())
+        self.assertIn("possible_unpaid_exit", self.exit_events(possible_unpaid_exit=True))
+
+    def test_prepared_config_states_which_thresholds_it_uses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "model").mkdir()
+            (root / "model/config.json").write_text(json.dumps(
+                {"model_type": "rt_detr_v2", "id2label": {"0": "person", "1": "bottle", "2": "cup", "3": "cake"}}))
+            (root / "model/model.safetensors").write_bytes(b"not loaded by prepare-video")
+            (root / "model/preprocessor_config.json").write_text("{}")
+            writer = cv2.VideoWriter(str(root / "clip.avi"), cv2.VideoWriter.fourcc(*"MJPG"), 5, (64, 48))
+            writer.write(np.zeros((48, 64, 3), np.uint8))
+            writer.release()
+            for policy, expected in (("measured", [.55, .45, .55, .25]), ("uniform", [.25] * 4)):
+                prepare_video(str(root / "clip.avi"), root / policy, root / "model", thresholds=policy)
+                config = Config.load(root / policy / "config.json")
+                self.assertEqual([config.catalog[i]["threshold"] for i in range(4)], expected)
+                self.assertEqual(config.camera("video")["thresholds"],
+                                 {str(i): expected[i] for i in range(3)})
+                info = json.loads((root / policy / "video_info.json").read_text())
+                self.assertEqual(info["threshold_policy"], policy)
 
 
 class ReplayWithoutPyAV(unittest.TestCase):

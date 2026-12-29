@@ -85,7 +85,8 @@ class EventEngine:
                     if self.zone_kinds.get(zone) == "table":
                         state.assigned_table, state.table_entered_at = zone, ts
                     events.append(self._event("person_zone_entered", t.track_id, state, frame, ts, previous, zone))
-                    if self.zone_kinds.get(zone) == "exit" and state.assigned_table:
+                    # Off by default: video cannot show payment, so the label implies too much.
+                    if self.rules.get("possible_unpaid_exit") and self.zone_kinds.get(zone) == "exit" and state.assigned_table:
                         events.append(self._event("possible_unpaid_exit", t.track_id, state, frame, ts, previous, zone))
         # Prune by time even during unreliable frames. Never infer removals while unreliable.
         for tid, state in list(self.tracks.items()):

@@ -23,6 +23,8 @@ from .video_io import PTSVideoInput,PTSVideoWriter
 from .video_overlay import render
 
 ROOT=Path(__file__).resolve().parents[1]
+# F1-optimal on the public calibration split (16 Nov 2026), not on cafe footage.
+MEASURED_THRESHOLDS={"person":.55,"bottle":.45,"cup":.55}
 REVISION="5650961749fa93567c0d46fc7f43ea4f9e914107"
 FAILURE_CAUSES=["detector_miss","detector_false_positive","tracking_lost_or_switched","camera_occlusion",
     "incorrect_zone_geometry","incorrect_temporal_rule","event_deduplication_failure","genuinely_unobservable","annotation_ambiguity"]
@@ -43,7 +45,9 @@ def probe_video(source):
     finally:reader.close()
 
 
-def prepare_video(source,directory,model_directory=None,device="cpu"):
+def prepare_video(source,directory,model_directory=None,device="cpu",thresholds="measured"):
+    if thresholds not in {"measured","uniform"}:raise ValueError("thresholds must be measured or uniform")
+    values=MEASURED_THRESHOLDS if thresholds=="measured" else {name:.25 for name in MEASURED_THRESHOLDS}
     destination=Path(directory).resolve()
     if destination.exists():raise FileExistsError("Choose a new video-configuration directory")
     model=Path(model_directory).resolve() if model_directory else ROOT/"var/model-benchmark/huggingface/hub/models--PekingU--rtdetr_v2_r18vd/snapshots"/REVISION
@@ -55,8 +59,9 @@ def prepare_video(source,directory,model_directory=None,device="cpu"):
     cfg=copy.deepcopy(Config.load(ROOT/"config/example.json").data)
     product_names={"cup","bottle","donut","cake"}
     cfg["classes"]=[{"id":int(i),"name":name,"kind":"person" if name=="person" else "product" if name in product_names else "other",
-        "enabled":name=="person" or name in product_names,"threshold":.25} for i,name in sorted(model_config["id2label"].items(),key=lambda p:int(p[0]))]
-    camera=cfg["cameras"][0];camera.update(id="video",width=info["width"],height=info["height"],zones=[],crossing_lines=[],thresholds={})
+        "enabled":name=="person" or name in product_names,"threshold":values.get(name,.25)} for i,name in sorted(model_config["id2label"].items(),key=lambda p:int(p[0]))]
+    camera=cfg["cameras"][0];camera.update(id="video",width=info["width"],height=info["height"],zones=[],crossing_lines=[],
+        thresholds={str(c["id"]):c["threshold"] for c in cfg["classes"] if c["name"] in values})
     digest=file_hash(str(model/"model.safetensors"));version="rtdetr-v2-"+digest[:12]
     cfg["model"].update(backend="rtdetr_v2",version=version,weights=str(model/"model.safetensors"),
         metadata=str(destination/"model_metadata.json"),checkpoint_directory=str(model),device=device,image_size=512,half=device.startswith("cuda"))
@@ -78,7 +83,7 @@ def prepare_video(source,directory,model_directory=None,device="cpu"):
         "notice":"Generic COCO classes; donuts/cakes do not cover every pastry or product"}
     destination.mkdir(parents=True,exist_ok=False)
     write_json(destination/"config.json",cfg);write_json(destination/"model_metadata.json",metadata)
-    write_json(destination/"video_info.json",{**info,"source_sha256":file_hash(str(source)),"source_name":source.name,
+    write_json(destination/"video_info.json",{**info,"source_sha256":file_hash(str(source)),"source_name":source.name,"threshold_policy":thresholds,
         "calibration_status":"UNCONFIGURED: edit camera zones and crossing_lines; no invented scene geometry"})
     return {"config":str(destination/"config.json"),"model":metadata,"video":info,
         "next":"Edit zones/calibration, then annotate-video using the generated config"}
