@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
+import re
 from typing import Iterable, Protocol
 
 from .schema import key, stamp, utc
@@ -45,9 +46,12 @@ def normalize(row: dict, sku_classes: dict) -> dict:
         raise ValueError(f"Missing POS fields: {sorted(required-row.keys())}")
     if any(not isinstance(row[f], str) or not row[f] for f in ("order_id", "line_id", "sku", "camera_id", "zone_id")):
         raise ValueError("POS identifiers must be non-empty strings")
-    quantity = int(row["quantity"])
-    if isinstance(row["quantity"], bool) or str(quantity) != str(row["quantity"]) or quantity < 1:
+    # Spreadsheet exports write whole quantities as "1.0"; fractions are still refused.
+    text = str(row["quantity"])
+    whole = re.fullmatch(r"([1-9][0-9]*)(\.0+)?", text)
+    if isinstance(row["quantity"], bool) or not whole:
         raise ValueError("POS quantity must be a positive integer")
+    quantity = int(whole[1])
     if row["payment_status"] not in {"paid", "pending", "cancelled", "refunded"}:
         raise ValueError("Invalid payment status")
     if row["sku"] not in sku_classes:
@@ -61,11 +65,33 @@ def normalize(row: dict, sku_classes: dict) -> dict:
             "product_class": sku_classes[row["sku"]], "channel": row.get("channel"), "terminal_id": row.get("terminal_id")}
 
 
+def _with_location(raw: dict, terminals: dict) -> dict:
+    """Fill camera and zone from the configured terminal when the export has neither."""
+    if not terminals or raw.get("camera_id") and raw.get("zone_id"):
+        return raw
+    terminal = raw.get("terminal_id")
+    if terminal not in terminals:
+        raise ValueError(f"Unmapped POS terminal: {terminal}")
+    return {**raw, **terminals[terminal]}
+
+
 def import_orders(store: SQLiteStore, adapter: POSAdapter, config: dict) -> int:
     count = 0
+    quarantine = config.get("unmapped_sku") == "quarantine"
     with store.transaction():
         for raw in adapter.orders():
-            row = normalize(raw, config["sku_classes"])
+            if None in raw:
+                raise ValueError("POS row has more values than column headers")
+            located = _with_location(raw, config.get("terminals", {}))
+            unmapped = quarantine and located.get("sku") not in config["sku_classes"]
+            # A quarantined row must still be well formed apart from its SKU.
+            row = normalize(located, {**config["sku_classes"], located.get("sku"): None} if unmapped else config["sku_classes"])
+            store.append("pos_raw", key(raw), row["timestamp"], {"payload": raw})
+            if unmapped:
+                store.append("pos_quarantine", key(raw), row["timestamp"],
+                             {"order_id": row["order_id"], "line_id": row["line_id"], "sku": row["sku"],
+                              "reason": "unmapped_sku", "payload": raw})
+                continue
             prior = store.order(row["id"])
             if prior and any(prior[k] != row[k] for k in ("sku", "quantity", "camera_id", "zone_id", "timestamp", "product_class", "channel", "terminal_id")):
                 raise ValueError("Order revision may change payment status only; corrections require a separate line")

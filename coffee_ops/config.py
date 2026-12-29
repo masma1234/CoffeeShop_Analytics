@@ -150,7 +150,14 @@ class Config:
             raise ValueError("Model half must be boolean")
         if type(d["model"].get("image_size",512)) is not int or not 32<=d["model"].get("image_size",512)<=2048:
             raise ValueError("Model image_size must be 32..2048")
-        _keys(d["pos"], {"mode", "window_seconds", "min_confidence", "quantity_tolerance", "sku_classes"})
+        _keys(d["pos"], {"mode", "window_seconds", "min_confidence", "quantity_tolerance", "sku_classes"}, {"terminals", "unmapped_sku"})
+        if d["pos"].get("unmapped_sku", "reject") not in {"reject", "quarantine"}:
+            raise ValueError("unmapped_sku must be reject or quarantine")
+        locations = {(c["id"], z["id"]) for c in d["cameras"] for z in c["zones"]}
+        for terminal, location in d["pos"].get("terminals", {}).items():
+            _keys(location, {"camera_id", "zone_id"})
+            if not terminal or (location["camera_id"], location["zone_id"]) not in locations:
+                raise ValueError("POS terminal must map to a configured camera and zone")
         _keys(d["storage"], {"path"})
         _keys(d["evidence"], {"capture", "directory", "retention_days"})
         for field in ("max_age_seconds", "max_distance_pixels"):
