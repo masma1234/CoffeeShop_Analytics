@@ -82,7 +82,7 @@ class Config:
             names.add(item["name"])
         cameras = set()
         for camera in d["cameras"]:
-            _keys(camera, {"id", "width", "height", "sample_every", "motion_threshold", "zones"}, {"thresholds", "crossing_lines"})
+            _keys(camera, {"id", "width", "height", "sample_every", "motion_threshold", "zones"}, {"thresholds", "crossing_lines", "crops"})
             if not isinstance(camera["id"], str) or not camera["id"].strip() or camera["id"] in cameras:
                 raise ValueError("Camera IDs must be unique")
             cameras.add(camera["id"])
@@ -90,6 +90,10 @@ class Config:
                 if type(camera[field]) is not int or camera[field] < 1:
                     raise ValueError(f"{field} must be a positive integer")
             number(camera["motion_threshold"], "motion threshold", 0, 1)
+            for crop in camera.get("crops", []):
+                if not (isinstance(crop, list) and len(crop) == 4 and all(type(v) is int for v in crop)
+                        and 0 <= crop[0] < crop[2] <= camera["width"] and 0 <= crop[1] < crop[3] <= camera["height"]):
+                    raise ValueError("Each crop must be integer [x1, y1, x2, y2] inside the frame")
             line_ids = set()
             lines = camera.get("crossing_lines", [])
             if not isinstance(lines, list):

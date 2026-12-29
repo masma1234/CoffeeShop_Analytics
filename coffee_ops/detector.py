@@ -12,6 +12,7 @@ from typing import Any, Callable, Protocol, cast
 from .config import Config
 from .detector_startup import StartupDeadline
 from .schema import Detection, file_hash
+from .tiles import merge
 
 
 class Detector(Protocol):
@@ -171,6 +172,9 @@ class YOLODetector:
         self.last_model_metrics: dict[str, Any] = {}
         self.last_raw_detections: list[Detection] = []
         self._idle = False
+        camera = config.camera(camera_id)
+        self.regions = [tuple(crop) for crop in camera.get("crops", [])]
+        self.size = (camera["width"], camera["height"])
         ctx = mp.get_context("spawn")
         self.connection, child = ctx.Pipe()
         # Both backends report every proposal at or above this floor. Acceptance,
@@ -215,6 +219,23 @@ class YOLODetector:
         return payload
 
     def detect(self, frame: Any, frame_index: int) -> list[Detection]:
+        if not getattr(self, "regions", None):
+            return self._infer(frame, frame_index)
+        started = time.perf_counter()
+        width, height = self.size
+        if frame.shape[:2] != (height, width):
+            raise ValueError("Frame dimensions differ from calibrated crops")
+        passes, raw = [], []
+        for x1, y1, x2, y2 in [(0, 0, width, height), *self.regions]:
+            accepted = self._infer(frame[y1:y2, x1:x2], frame_index)
+            passes.append(((x1, y1, x2, y2), accepted))
+            raw.append(((x1, y1, x2, y2), self.last_raw_detections))
+        self.last_raw_detections = merge(raw, width, height)
+        self.last_model_metrics = {**self.last_model_metrics, "inference_passes": len(passes),
+                                   "inference_ms": (time.perf_counter() - started) * 1000}
+        return merge(passes, width, height)
+
+    def _infer(self, frame: Any, frame_index: int) -> list[Detection]:
         self._idle = False
         deadline = time.monotonic()+self.timeout
         sent = threading.Event()

@@ -46,6 +46,10 @@ def parser() -> argparse.ArgumentParser:
     replay.add_argument("--max-frames", type=int)
     sub.add_parser("validate-config")
     sub.add_parser("doctor")
+    size = sub.add_parser("check-camera", help="Expected detector-input pixels per cup; warns when too small")
+    size.add_argument("--camera", required=True)
+    size.add_argument("--view-width-cm", type=float, required=True, help="Real width covered by the frame")
+    size.add_argument("--cup-cm", type=float, default=8)
     api = sub.add_parser("serve", help="Authenticated read-only API, bound to 127.0.0.1")
     api.add_argument("--port", type=int, default=8765)
     prepare = sub.add_parser("prepare-video", help="Inspect local PTS and generate an exact RT-DETR config; downloads nothing")
@@ -153,6 +157,12 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
     if cmd == "doctor":
         from .health import backend_health
         return backend_health()
+    if cmd == "check-camera":
+        from .tiles import object_pixels
+        report = object_pixels(config, args.camera, args.view_width_cm, args.cup_cm)
+        for warning in report["warnings"]:
+            logging.getLogger("coffee_ops").warning(warning)
+        return report
     if cmd == "serve":
         import os
         from .api import serve
@@ -295,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileExistsError(f"Output artifact already exists: {output}")
             output.parent.mkdir(parents=True, exist_ok=True)
         config = Config.load(args.config)
-        pure_commands = {"doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
+        pure_commands = {"check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
         if args.command not in pure_commands:
             store = SQLiteStore(args.db or config.path(config.data["storage"]["path"]))
         result = dispatch(args, config, store)
