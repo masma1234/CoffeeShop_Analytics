@@ -1,6 +1,7 @@
 """Isolated decoding with a bounded queue, explicit EOF, and read deadlines."""
 from __future__ import annotations
 
+import importlib.util
 import multiprocessing as mp
 import math
 import queue
@@ -8,7 +9,42 @@ import time
 from typing import Any, Iterator
 
 
+def _put_waiting(output: Any, item: tuple, stop: Any) -> None:
+    while not stop.is_set():
+        try:
+            output.put(item, timeout=0.1)
+            return
+        except queue.Full:
+            continue  # Lossless replay backpressure.
+
+
+def _decode_recorded(source: str, output: Any, stop: Any) -> None:
+    """Recorded files with PyAV: real presentation timestamps, so variable frame rate is kept."""
+    try:
+        import av
+        from .video_io import decode_frames
+        with av.open(source, timeout=15) as container:
+            if not container.streams.video:
+                raise ValueError("Input contains no video stream")
+            stream = container.streams.video[0]
+            _put_waiting(output, ("metadata", {"fps": float(stream.average_rate or 0), "total_frames": stream.frames}), stop)
+            count = 0
+            for index, frame, offset in decode_frames(container, stream):
+                if stop.is_set():
+                    return
+                count += 1
+                _put_waiting(output, ("frame", (index, float(offset), frame.to_ndarray(format="bgr24"))), stop)
+            _put_waiting(output, ("eof", count), stop)
+    except Exception as exc:  # PyAV raises its own hierarchy; report all of it to the parent.
+        _put_waiting(output, ("error", f"{type(exc).__name__}: {exc}"), stop)
+
+
 def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any) -> None:
+    # Without PyAV (CPU-only profile) recorded files fall back to OpenCV, which
+    # assumes a constant frame rate and rejects stream-copied trims.
+    if not live and importlib.util.find_spec("av") is not None:
+        _decode_recorded(str(source), output, stop)
+        return
     import cv2
     capture = cv2.VideoCapture(source)
     try:
@@ -52,12 +88,7 @@ def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any)
                         with dropped.get_lock():
                             dropped.value += 1
             else:
-                while not stop.is_set():
-                    try:
-                        output.put(item, timeout=0.1)
-                        break
-                    except queue.Full:
-                        continue  # Lossless replay backpressure.
+                _put_waiting(output, item, stop)
             index += 1
     except (OSError, ValueError, cv2.error) as exc:
         output.put(("error", f"{type(exc).__name__}: {exc}"))

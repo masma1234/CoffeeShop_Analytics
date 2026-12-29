@@ -24,6 +24,26 @@ def _put(output,item,stop):
         except queue.Full:continue
 
 
+def decode_frames(container,stream):
+    """Yield (index, frame, seconds since first frame) from real PTS; fail on a cut-off file.
+
+    Truncation is judged by demuxed packets: an edit list (stream-copied trim)
+    legitimately yields fewer frames than the file stores.
+    """
+    previous,first,index,packets=None,None,0,0
+    for packet in container.demux(stream):
+        if packet.size:
+            if packet.is_corrupt:raise OSError("Truncated or corrupt video packet")
+            packets+=1
+        for frame in packet.decode():
+            position=source_position(frame,previous)
+            if first is None:first=position
+            previous=position
+            yield index,frame,position-first
+            index+=1
+    if stream.frames>0 and packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
+
+
 def _decode_pts(source,output,stop):
     try:
         import av
@@ -33,14 +53,11 @@ def _decode_pts(source,output,stop):
             _put(output,("metadata",{"width":stream.width,"height":stream.height,
                 "rate":str(stream.average_rate or Fraction(25)),"time_base":str(stream.time_base),
                 "declared_frames":stream.frames,"declared_duration_seconds":float(stream.duration*stream.time_base) if stream.duration is not None else None}),stop)
-            previous,first,count=None,None,0
-            for index,frame in enumerate(container.decode(stream)):
+            count=0
+            for index,frame,offset in decode_frames(container,stream):
                 if stop.is_set():return
-                position=source_position(frame,previous)
-                if first is None:first=position
-                previous=position;count+=1
-                _put(output,("frame",(index,frame.pts,str(frame.time_base),position-first,frame.to_ndarray(format="bgr24"))),stop)
-            if stream.frames>0 and count<stream.frames:raise OSError("Truncated video: decoded fewer frames than declared")
+                count+=1
+                _put(output,("frame",(index,frame.pts,str(frame.time_base),offset,frame.to_ndarray(format="bgr24"))),stop)
             _put(output,("eof",count),stop)
     except Exception as exc:_put(output,("error",f"{type(exc).__name__}: {exc}"),stop)
 
