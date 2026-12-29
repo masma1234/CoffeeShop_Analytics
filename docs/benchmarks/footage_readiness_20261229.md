@@ -115,6 +115,36 @@ positives (recall 0.470 against 0.421, precision 0.720 against 0.767).
 The shipped default stays 512 px, because its thresholds are the recorded ones.
 640 px is the setting to try first on cafe validation footage.
 
+### Counter crop, and speed on this laptop
+
+A counter crop adds a second detector pass over part of the frame. COCO photos
+have no counter, so the crop measured here is a **proxy**: the central 60 % of
+width and height, fixed before any result, merged with the full frame as the
+application does it. Calibration split only; the test split was not scored again.
+
+| Setup | Thresholds person / bottle / cup | mAP50-95 | Cup TP / FP | Cup F1 |
+|---|---|---:|---:|---:|
+| 512 | 0.55 / 0.45 / 0.55 | 0.474 | 58 / 31 | 0.545 |
+| 640 | 0.65 / 0.50 / 0.60 | 0.530 | 65 / 22 | 0.616 |
+| 512 plus crop | 0.55 / 0.50 / 0.60 | 0.437 | 60 / 25 | 0.574 |
+
+Speed: the soak clip offered at 60 fps for 3 minutes per setup, so the rate is
+not capped, each with its thresholds above.
+
+| Setup | Processed fps | Frame to stored p50 / p95 ms | Detector p50 / p95 ms | GPU MiB |
+|---|---:|---:|---:|---:|
+| 512 | 5.7, repeat 6.5 | 131 / 310, repeat 149 / 199 | 94 / 132, repeat 107 / 124 | 227 |
+| 640 | 5.5 | 172 / 229 | 134 / 152 | 273 |
+| 512 plus crop | 3.9 | 241 / 320 | 199 / 239 | 227 |
+
+**The laptop was loaded**: 0.9 to 1.8 GB of RAM free and 23 to 53 % CPU before
+each run, mostly other containers. The same 512 setup reached 13.8 fps in the
+soak below, so these rates are not this laptop's capacity; use them to compare
+setups. Two runs of 512 differ by 14 % in rate. In detector time, 640 costs about
+30 to 40 ms more than 512, and a crop roughly doubles it. In this proxy 640 is
+both more accurate and faster than the crop. A real counter crop must be drawn
+and measured on the cafe camera.
+
 ## Ledger growth
 
 Synthetic frames with 14 tracks, same input for both versions.
