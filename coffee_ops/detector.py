@@ -109,7 +109,7 @@ def _validate_rtdetr_checkpoint(directory: str, weights: str, names: dict[int, s
 
 
 def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, enabled: set,
-                   device: str, threshold: float, acceptance: dict, image_size: int, half: bool) -> None:
+                   device: str, threshold: float, image_size: int, half: bool) -> None:
     try:
         import os
         import sys
@@ -154,8 +154,8 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
                 x1,y1,x2,y2=b
                 box=(max(0.,min(width,x1)),max(0.,min(height,y1)),max(0.,min(width,x2)),max(0.,min(height,y2)))
                 if box[2]>box[0] and box[3]>box[1]:detections.append(Detection(int(c),box,float(s)))
-            accepted=[d for d in detections if d.confidence>=acceptance[d.class_id]]
-            connection.send(("ok",{"detections":accepted,"proposals":detections,"proposal_confidence_floor":.001,"gpu_peak_allocated_bytes":
+            reported=[d for d in detections if d.confidence>=threshold]
+            connection.send(("ok",{"detections":reported,"proposals":detections,"proposal_confidence_floor":.001,"gpu_peak_allocated_bytes":
                 torch.cuda.max_memory_allocated(device) if device.startswith("cuda") else None}))
     except Exception as exc:
         connection.send(("error",f"{type(exc).__name__}: {exc}"))
@@ -173,22 +173,19 @@ class YOLODetector:
         self._idle = False
         ctx = mp.get_context("spawn")
         self.connection, child = ctx.Pipe()
-        thresholds = list(config.camera(camera_id).get("thresholds", {}).values())
-        thresholds += [c["threshold"] for c in config.catalog.values() if c["enabled"]]
-        # Keep lower-confidence proposals available for uncertainty handling;
-        # per-class acceptance remains in Config.filter.
-        thresholds.append(config.data["rules"]["low_confidence"] * 0.5)
+        # Both backends report every proposal at or above this floor. Acceptance,
+        # doubt and second-pass association are decided by the pipeline.
+        floor = config.proposal_floor(camera_id)
         names={cid:c["name"] for cid,c in config.catalog.items()}
         arguments: tuple[Any, ...]
         target: Callable[..., None]
         if cfg.get("backend","yolo")=="rtdetr_v2":
             arguments=(child,str(config.path(cfg["checkpoint_directory"])),str(config.path(cfg["weights"])),names,
-                       {cid for cid,c in config.catalog.items() if c["enabled"]},cfg["device"],
-                       min(thresholds,default=.25),{cid:config.camera(camera_id).get("thresholds",{}).get(str(cid),c["threshold"]) for cid,c in config.catalog.items()},
+                       {cid for cid,c in config.catalog.items() if c["enabled"]},cfg["device"],floor,
                        cfg.get("image_size",512),cfg.get("half",False))
             target=_rtdetr_worker
         else:
-            arguments=(child,str(config.path(cfg["weights"])),names,cfg["device"],min(thresholds,default=.25),
+            arguments=(child,str(config.path(cfg["weights"])),names,cfg["device"],floor,
                        cfg.get("image_size",640),cfg.get("half",False))
             target=_worker
         self.process = ctx.Process(target=target,args=arguments,daemon=True)

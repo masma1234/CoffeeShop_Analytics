@@ -147,6 +147,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                         detector_ms=(time.perf_counter()-detection_started)*1000
                         proposals=getattr(detector,"last_raw_detections",detections)
                         last_result=pipeline.process(index,float(offset),detections,image=image)
+                        detections=config.filter(detections,camera_id)  # journal and overlay show accepted boxes
                         pipeline.stage_latencies["detection"].append(detector_ms)
                         processed+=1
                         frame_record={"frame":index,"seconds":float(offset),"detections":[asdict(d) for d in proposals]}

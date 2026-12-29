@@ -22,6 +22,7 @@ class ZoneTrack:
     confidence: float = 0
     assigned_table: str | None = None
     table_entered_at: float | None = None
+    low_score: bool = False  # any low-score support since the current candidate zone began
 
 
 class EventEngine:
@@ -52,10 +53,12 @@ class EventEngine:
                 "run_id": self.run_id, "product_class": self.config.catalog[state.class_id]["name"],
                 "track_id": tid, "source_zone": source, "destination_zone": destination,
                 "confidence": state.confidence, "status": "review_required" if kind in {"disappeared", "possible_unpaid_exit"} else "observed",
-                "linked_order_id": None, "evidence": {"run_id": self.run_id, "frame": frame, "timestamp": timestamp},
+                "linked_order_id": None, "evidence": {"run_id": self.run_id, "frame": frame, "timestamp": timestamp,
+                             "low_score_support": state.low_score},
                 "table_id": state.assigned_table, "table_entered_at": state.table_entered_at}
 
-    def update(self, tracks: list[Observation], ts: float, frame: int, reliable: bool = True) -> tuple[list[dict], list[dict]]:
+    def update(self, tracks: list[Observation], ts: float, frame: int, reliable: bool = True,
+               doubtful_people: list | None = None) -> tuple[list[dict], list[dict]]:
         events = self.traffic.update(tracks, ts, frame, reliable)
         confirmed = [t for t in tracks if t.hits >= self.config.data["tracker"]["min_hits"]]
         # Products use center points; configure table polygons around seated people, not just tabletops.
@@ -74,6 +77,8 @@ class EventEngine:
             zone = assign(self.zones, t)
             if not state.initialized or zone != state.candidate:
                 state.candidate, state.candidate_since, state.initialized = zone, ts, True
+                state.low_score = False
+            state.low_score = state.low_score or t.low_score
             if ts-state.candidate_since >= self.rules["movement_seconds"] and zone != state.stable:
                 previous = state.stable
                 state.stable = zone
@@ -103,5 +108,8 @@ class EventEngine:
             ambiguous = any(self.config.catalog[t.class_id]["kind"] == "person" and
                             contains(table.zone["polygon"], t.center) and assignments[t.track_id] is None for t in confirmed)
             person_detection_enabled = any(c["enabled"] and c["kind"] == "person" for c in self.config.catalog.values())
-            states.append(table.update(ts, people, products, reliable and not ambiguous and person_detection_enabled))
+            # A weak person here blocks "empty"; a confidently seen one already answers the question.
+            doubt = not people and any(contains(table.zone["polygon"], point) for point in doubtful_people or [])
+            states.append(table.update(ts, people, products,
+                                       reliable and not ambiguous and not doubt and person_detection_enabled))
         return events, states

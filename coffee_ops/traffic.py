@@ -37,6 +37,7 @@ class CrossingState:
     confidence: float = 1
     missed: bool = False
     bridged: float = 0
+    low_score: int = 0
 
 
 class TrafficEngine:
@@ -79,6 +80,7 @@ class TrafficEngine:
                 if state.missed:
                     state.bridged += ts-state.seen
                     state.missed = False
+                state.low_score += track.low_score
                 fraction = intersection_fraction(state.point, point, line)
                 if fraction is not None and state.stable is not None and state.crossing_at is None:
                     state.crossing_at = state.seen + fraction*(ts-state.seen)
@@ -87,7 +89,7 @@ class TrafficEngine:
                 if not side:
                     state.candidate = None
                 elif side == state.stable:
-                    state.candidate, state.crossing_at, state.bridged = None, None, 0
+                    state.candidate, state.crossing_at, state.bridged, state.low_score = None, None, 0, 0
                     state.confidence = track.confidence
                 else:
                     if state.candidate != side:
@@ -110,8 +112,9 @@ class TrafficEngine:
                                 "role":"unknown","confidence":state.confidence,"schema_version":1,
                                 "evidence":{"run_id":self.run_id,"frame":frame,"anchor":line["anchor"],
                                             "crossing_timestamp":crossing,"confirmation_timestamp":confirmed,
-                                            "bridged_gap_seconds":round(state.bridged, 6)}})
+                                            "bridged_gap_seconds":round(state.bridged, 6),
+                                            "low_score_observations":state.low_score}})
                         # Re-arm after confirmed residence, even when crossing was outside the segment.
-                        state.stable, state.candidate, state.crossing_at, state.bridged = side, None, None, 0
+                        state.stable, state.candidate, state.crossing_at, state.bridged, state.low_score = side, None, None, 0, 0
                 state.point, state.seen = point, ts
         return result

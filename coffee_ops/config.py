@@ -134,7 +134,10 @@ class Config:
                 raise ValueError("Unknown camera threshold class")
             for threshold in camera.get("thresholds", {}).values():
                 number(threshold, "camera threshold", 0, 1)
-        _keys(d["tracker"], {"max_age_seconds", "max_distance_pixels", "min_hits", "max_tracks", "max_detections"}, {"max_speed_widths_per_second"})
+        _keys(d["tracker"], {"max_age_seconds", "max_distance_pixels", "min_hits", "max_tracks", "max_detections"}, {"max_speed_widths_per_second", "low_score_association", "low_score_floor"})
+        number(d["tracker"].get("low_score_floor", .1), "tracker low score floor", 0, 1)
+        if type(d["tracker"].get("low_score_association", True)) is not bool:
+            raise ValueError("low_score_association must be boolean")
         number(d["tracker"].get("max_speed_widths_per_second", .5), "tracker max speed", 0.001)
         _keys(d["rules"], {"occupy_seconds", "empty_seconds", "movement_seconds", "disappear_seconds", "long_occupancy_seconds", "alert_cooldown_seconds", "low_confidence", "instability_ratio", "queue_limit", "authorized_product_zones"}, {"product_evidence", "possible_unpaid_exit"})
         if type(d["rules"].get("possible_unpaid_exit", False)) is not bool:
@@ -199,6 +202,21 @@ class Config:
             if metric not in {"detection.precision", "detection.recall", "detection.f1", "detection.mAP50", "detection.mAP50_95", "tracking.IDF1", "tracking.MOTA", "occupancy.accuracy", "occupancy.empty_table_precision", "occupancy.occupied_table_recall", "counting.event_precision", "counting.event_recall", "reconciliation.confirmed_sale_precision"}:
                 raise ValueError(f"Unknown promotion metric: {metric}")
             number(threshold, metric, 0, 1)
+
+    def threshold(self, class_id: int, camera_id: str) -> float:
+        return self.camera(camera_id).get("thresholds", {}).get(str(class_id), self.catalog[class_id]["threshold"])
+
+    def proposal_floor(self, camera_id: str) -> float:
+        """Lowest score any detector backend must report: acceptance, doubt and second pass."""
+        enabled = [self.threshold(cid, camera_id) for cid, item in self.catalog.items() if item["enabled"]]
+        return min(enabled + [self.data["rules"]["low_confidence"] * .5, self.data["tracker"].get("low_score_floor", .1)])
+
+    def weak(self, detections: list, accepted: list, camera_id: str, floor: float) -> list:
+        """Enabled-class proposals in [floor, threshold) that do not duplicate an accepted box."""
+        from .tracker import iou
+        return [d for d in detections
+                if self.catalog[d.class_id]["enabled"] and floor <= d.confidence < self.threshold(d.class_id, camera_id)
+                and not any(a.class_id == d.class_id and iou(a.bbox, d.bbox) > .5 for a in accepted)]
 
     def filter(self, detections: list, camera_id: str) -> list:
         camera = self.camera(camera_id)

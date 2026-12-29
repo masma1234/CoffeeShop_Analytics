@@ -63,6 +63,18 @@ class RTDetrBackendTests(unittest.TestCase):
                 detector.close()
             self.assertFalse(detector.process.is_alive())
             self.assertEqual(detector.process.exitcode, 0)
+            # Candidates below the class threshold must reach the pipeline, as with YOLO.
+            for item in config.data["classes"]:
+                item["threshold"] = 1
+            config.data["rules"]["low_confidence"] = 0
+            config.data["tracker"]["low_score_floor"] = 0
+            detector = YOLODetector(config, "shop")
+            try:
+                candidates = detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), 0)
+                self.assertTrue(candidates)
+                self.assertTrue(all(d.confidence < 1 for d in candidates))
+            finally:
+                detector.close()
 
 
 if __name__ == "__main__":

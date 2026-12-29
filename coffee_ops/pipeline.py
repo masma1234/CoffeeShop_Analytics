@@ -159,20 +159,21 @@ class Pipeline:
             elif ts-self.motion_unknown_since > self.config.data["tracker"]["max_age_seconds"]:
                 reliable = False
         reliable = reliable and not self.motion_latched
-        if detections and np.mean([d.confidence for d in detections]) < self.config.data["rules"]["low_confidence"]:
-            reliable = False
-        for detection in detections:
-            cls = self.config.catalog.get(detection.class_id)
-            if cls and cls["enabled"] and cls["kind"] == "person":
-                threshold = self.camera.get("thresholds", {}).get(str(detection.class_id), cls["threshold"])
-                if detection.confidence < threshold:
-                    reliable = False
         filtered = self.config.filter(detections, self.camera_id)
+        tracker_config = self.config.data["tracker"]
+        low = sorted(self.config.weak(detections, filtered, self.camera_id, tracker_config.get("low_score_floor", .1)),
+                     key=lambda d: d.confidence, reverse=True)[:tracker_config["max_detections"]]
         stage_started=time.perf_counter()
-        tracks = self.tracker.update(filtered if reliable else [], ts)
+        tracks = self.tracker.update(filtered if reliable else [], ts, low if reliable else [])
         self.stage_latencies["tracking"].append((time.perf_counter()-stage_started)*1000)
         stage_started=time.perf_counter()
-        events, tables = self.engine.update(tracks, ts, frame_index, reliable)
+        # A borderline person casts doubt on the zones it stands in, not on the whole frame.
+        # One that supports a live track is already accounted for.
+        supported = {t.bbox for t in tracks if t.low_score}
+        doubtful = [((d.bbox[0]+d.bbox[2])/2, (d.bbox[1]+d.bbox[3])/2)
+                    for d in self.config.weak(detections, filtered, self.camera_id, self.config.data["rules"]["low_confidence"]*.5)
+                    if self.config.catalog[d.class_id]["kind"] == "person" and d.bbox not in supported]
+        events, tables = self.engine.update(tracks, ts, frame_index, reliable, doubtful)
         self.stage_latencies["events"].append((time.perf_counter()-stage_started)*1000)
         people = [t for t in tracks if self.config.catalog[t.class_id]["kind"] == "person"]
         instability = self.tracker.new_tracks/len(filtered) if filtered and self.frames > 0 else 0
@@ -199,7 +200,7 @@ class Pipeline:
         stage_started=time.perf_counter()
         with self.store.transaction():
             self.store.append("frames", frame_id, timestamp, {"run_id": self.run_id, "camera_id": self.camera_id, "frame": frame_index, "input_hash": key([asdict(d) for d in detections]), "reliable": reliable,
-                                                  "camera_motion": camera_motion})
+                                                  "camera_motion": camera_motion, "doubtful_people": len(doubtful)})
             self.store.append("occupancy", frame_id, timestamp, snapshot)
             observations = {"camera_id": self.camera_id, "run_id": self.run_id, "timestamp": timestamp,
                             "tracks": [asdict(t) for t in tracks],
