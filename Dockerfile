@@ -29,6 +29,8 @@ CMD ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
 
 FROM test AS video-test
 USER root
+# Test-only: the CCTV-style clip tests build their input with the ffmpeg program.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY requirements-video.txt ./
 RUN python -m pip install -r requirements-video.txt && python -m pip check
 USER 10001:10001
