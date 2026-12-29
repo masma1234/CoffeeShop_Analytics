@@ -6,7 +6,7 @@ import sys
 
 from coffee_ops.detector import yolo_inference_options
 from coffee_ops.detector import _worker
-from scripts.benchmark_public import sample_records, counts, calibrate
+from scripts.benchmark_public import sample_records, counts, calibrate, frozen_images
 
 
 class PublicBenchmarkTests(unittest.TestCase):
@@ -85,6 +85,13 @@ class PublicBenchmarkTests(unittest.TestCase):
         model.predict.assert_called_once_with(frame, **yolo_inference_options("cuda:0", .12, 512, True))
         connection.send.assert_any_call(("ok", []))
         connection.close.assert_called_once()
+
+
+class CalibrationOnly(unittest.TestCase):
+    def test_setting_sweeps_never_score_test_images(self):
+        images = [{"id": 1, "split": "test"}, {"id": 2, "split": "calibration"}]
+        self.assertEqual([r["id"] for r in frozen_images(images, True)], [2])
+        self.assertEqual(len(frozen_images(images, False)), 2)
 
 
 if __name__ == "__main__":
