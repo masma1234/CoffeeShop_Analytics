@@ -17,11 +17,15 @@ from coffee_ops.tracker import iou  # noqa: E402
 THRESHOLDS = {"person": .55, "bottle": .45, "cup": .55}
 COCO_CATEGORY = {"person": 1, "bottle": 44, "cup": 47}  # ids used by the saved benchmark predictions
 MINIMUM_IOU, MAXIMUM_SCORE_DELTA = .99, .01
+# Owner decision, 29 Dec 2026: half a pixel on a small box falls below the IoU floor,
+# so a box also passes when no edge moved further than this.
+MAXIMUM_EDGE_SHIFT = .5
 
 
 def compare(reference: dict, candidate: dict) -> dict:
     """Match {image_id: [(class, bbox, score)]} one to one by class and overlap."""
     ious, scores, shifts, unmatched = [], [], [], []
+    boxes_ok, on_edges = True, 0
     for image_id, expected in reference.items():
         remaining = list(candidate[image_id])
         for cid, box, score in expected:
@@ -34,11 +38,15 @@ def compare(reference: dict, candidate: dict) -> dict:
             ious.append(overlap)
             scores.append(abs(score - other[2]))
             shifts.append(max(abs(a - b) for a, b in zip(box, other[1])))
+            if overlap < MINIMUM_IOU:
+                on_edges += shifts[-1] <= MAXIMUM_EDGE_SHIFT
+                boxes_ok = boxes_ok and shifts[-1] <= MAXIMUM_EDGE_SHIFT
         unmatched.extend({"id": image_id, "kind": "extra", "class": o[0], "score": o[2]} for o in remaining)
     return {"matched_detections": len(ious), "unmatched": unmatched,
             "minimum_box_iou": min(ious, default=0), "maximum_score_delta": max(scores, default=1),
             "maximum_box_coordinate_delta_pixels": max(shifts, default=None),
-            "passed": bool(ious) and not unmatched and min(ious) >= MINIMUM_IOU and max(scores) <= MAXIMUM_SCORE_DELTA}
+            "boxes_passed_on_edge_tolerance": on_edges,
+            "passed": bool(ious) and not unmatched and boxes_ok and max(scores) <= MAXIMUM_SCORE_DELTA}
 
 
 def main() -> int:
@@ -99,7 +107,8 @@ def main() -> int:
               "dataset_manifest_sha256": hashlib.sha256((args.dataset / "manifest.json").read_bytes()).hexdigest(),
               "reference_sha256": hashlib.sha256(args.reference.read_bytes()).hexdigest(),
               "thresholds": THRESHOLDS,
-              "criteria": {"minimum_box_iou": MINIMUM_IOU, "maximum_score_delta": MAXIMUM_SCORE_DELTA,
+              "criteria": {"minimum_box_iou": MINIMUM_IOU, "or_maximum_edge_shift_pixels": MAXIMUM_EDGE_SHIFT,
+                           "maximum_score_delta": MAXIMUM_SCORE_DELTA,
                            "unmatched_detections": 0},
               **compare(reference, candidate),
               "scope": "30 public calibration photos; numerical compatibility only, not cafe accuracy"}

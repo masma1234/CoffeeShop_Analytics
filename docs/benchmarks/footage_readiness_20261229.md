@@ -20,7 +20,7 @@ transformers 5.23.0, no Ultralytics.
 `torchmetrics==1.9.0` and `faster-coco-eval==1.8.0`, which are not in the lock.
 The application does not use them.
 
-### 30-image parity check: failed one criterion
+### 30-image parity check: failed as first specified, passes under the revised rule
 
 `scripts/verify_gpu_parity.py` compares the application's detector worker (FP16)
 with the 16 November FP16 predictions (torch 2.9.0+cu128, transformers 4.57.6).
@@ -34,7 +34,12 @@ with the 16 November FP16 predictions (torch 2.9.0+cu128, transformers 4.57.6).
 
 The check **fails** on box IoU. The lowest box is a bottle about 19 by 50 pixels
 whose edges moved by 0.2 to 0.3 px, about one FP16 step at that coordinate. The
-criterion was not changed. The 17 November CPU parity result does not cover CUDA.
+first run is a recorded failure (`var/pilot-fixes-20261229/gpu-parity-fp16/`).
+
+On 29 December the owner accepted that box and set the rule: a box passes with IoU
+of at least 0.99, **or** with every edge within 0.5 px. Score and unmatched
+criteria are unchanged. The rerun matches 61 of 61, passes one box on edge
+tolerance, and passes. The 17 November CPU parity result does not cover CUDA.
 
 ## Public baseline reproduction (512 px)
 

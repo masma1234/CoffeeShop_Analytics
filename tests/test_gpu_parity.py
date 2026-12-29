@@ -12,6 +12,16 @@ class ParityComparison(unittest.TestCase):
         self.assertFalse(compare(base, {1: [("cup", [0, 0, 10, 10], .75)]})["passed"])
         self.assertFalse(compare(base, {1: [("person", [0, 0, 10, 10], .8)]})["passed"])
 
+    def test_a_box_below_the_overlap_floor_passes_only_when_every_edge_is_within_half_a_pixel(self):
+        small = {1: [("bottle", [0, 0, 19, 50], .8)]}
+        near = compare(small, {1: [("bottle", [0, 0, 19.5, 50], .8)]})
+        self.assertLess(near["minimum_box_iou"], .99)
+        self.assertTrue(near["passed"])
+        self.assertEqual(near["boxes_passed_on_edge_tolerance"], 1)
+        self.assertFalse(compare(small, {1: [("bottle", [0, 0, 19.6, 50], .8)]})["passed"])
+        large = {1: [("person", [0, 0, 400, 800], .9)]}
+        self.assertTrue(compare(large, {1: [("person", [0, 0, 401, 800], .9)]})["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()
