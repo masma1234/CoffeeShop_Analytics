@@ -6,6 +6,7 @@ __pycache__/
 .venv-video/
 .venv-candidate/
 .venv-ci/
+.venv-cuda/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
