@@ -7,7 +7,6 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from coffee_ops.cli import main
 from coffee_ops.exports import export_predictions
@@ -103,10 +102,10 @@ class VideoIntegrationTests(unittest.TestCase):
     def test_camera_motion_latches_unknown_until_recalibration(self):
         import numpy as np
         pipe = Pipeline(self.config, self.store, "shop", "motion", START, "test", {"version": "fixture"})
-        image = np.zeros((240, 320, 3), np.uint8)
-        pipe.process(0, 0, [], image=image)
-        with patch("coffee_ops.pipeline.cv2.phaseCorrelate", return_value=((30, 0), .9)):
-            result = pipe.process(1, 1, [], image=image)
+        # A real 30 px shift of a textured scene; the check no longer uses phaseCorrelate.
+        scene = np.random.default_rng(0).integers(0, 255, (24, 40, 3), np.uint8).repeat(10, 0).repeat(10, 1)
+        pipe.process(0, 0, [], image=scene[:240, 40:360].copy())
+        result = pipe.process(1, 1, [], image=scene[:240, 70:390].copy())
         self.assertTrue(pipe.motion_latched)
         self.assertEqual(result["tables"][0]["status"], "unknown")
         self.assertIn("camera_moved", {a["kind"] for a in result["alerts"]})

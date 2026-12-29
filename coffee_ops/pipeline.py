@@ -16,6 +16,7 @@ from .alerts import AlertEngine, alert
 from .config import Config
 from .event_engine import EventEngine
 from .inventory import record_movement
+from .motion import CameraMotion
 from .schema import Detection, key, now, stamp, utc
 from .storage import SQLiteStore
 from .tracker import KalmanTracker
@@ -35,7 +36,8 @@ class Pipeline:
         self.alerts = AlertEngine(config.data["rules"], camera_id, run_id)
         self.previous_frame = -1
         self.previous_ts: float | None = None
-        self.previous_image: np.ndarray | None = None
+        self.motion = CameraMotion(self.camera["motion_threshold"])
+        self.motion_unknown_since: float | None = None
         self.last_tables: dict = {}
         self.motion_latched = False
         self.failed = False
@@ -127,6 +129,7 @@ class Pipeline:
     def _process(self, frame_index: int, offset: float, detections: list[Detection],
                  reliable: bool, image: np.ndarray | None) -> dict:
         started = time.perf_counter()
+        camera_motion = None
         if frame_index <= self.previous_frame or offset < 0:
             raise ValueError("Frames must be strictly ordered and offsets nonnegative")
         timestamp = stamp(self.start+timedelta(seconds=offset))
@@ -140,15 +143,21 @@ class Pipeline:
         if image is not None:
             if image.shape[:2] != (self.camera["height"], self.camera["width"]):
                 raise ValueError("Frame dimensions differ from calibrated camera; recalibrate zones")
-            gray = cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (64, 48)).astype(np.float32)
-            if self.previous_image is not None:
-                shift, response = cv2.phaseCorrelate(self.previous_image, gray)
-                motion = np.hypot(shift[0], shift[1])/max(gray.shape)
-                if response > 0.3 and motion > self.camera["motion_threshold"]:
-                    self.motion_latched = True
-                    self.tracker.reset()
-                    self.engine.reset()
-            self.previous_image = gray
+            person_boxes = [d.bbox for d in detections if self.config.catalog.get(d.class_id, {}).get("kind") == "person"]
+            person_boxes += [t.detection.bbox for t in self.tracker.tracks
+                       if self.config.catalog[t.detection.class_id]["kind"] == "person"]
+            camera_motion = self.motion.check(image, person_boxes)
+            if camera_motion == "moved":
+                self.motion_latched = True
+                self.tracker.reset()
+                self.engine.reset()
+            if camera_motion != "unknown":
+                self.motion_unknown_since = None
+            elif self.motion_unknown_since is None:
+                self.motion_unknown_since = ts
+            # A brief occlusion keeps state; a sustained failure to verify the view does not.
+            elif ts-self.motion_unknown_since > self.config.data["tracker"]["max_age_seconds"]:
+                reliable = False
         reliable = reliable and not self.motion_latched
         if detections and np.mean([d.confidence for d in detections]) < self.config.data["rules"]["low_confidence"]:
             reliable = False
@@ -189,7 +198,8 @@ class Pipeline:
         frame_id = key(self.run_id, self.camera_id, frame_index)
         stage_started=time.perf_counter()
         with self.store.transaction():
-            self.store.append("frames", frame_id, timestamp, {"run_id": self.run_id, "camera_id": self.camera_id, "frame": frame_index, "input_hash": key([asdict(d) for d in detections]), "reliable": reliable})
+            self.store.append("frames", frame_id, timestamp, {"run_id": self.run_id, "camera_id": self.camera_id, "frame": frame_index, "input_hash": key([asdict(d) for d in detections]), "reliable": reliable,
+                                                  "camera_motion": camera_motion})
             self.store.append("occupancy", frame_id, timestamp, snapshot)
             observations = {"camera_id": self.camera_id, "run_id": self.run_id, "timestamp": timestamp,
                             "tracks": [asdict(t) for t in tracks],
