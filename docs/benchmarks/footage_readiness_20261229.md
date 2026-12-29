@@ -14,7 +14,10 @@ not a fresh held-out set. Raw outputs are under `var/pilot-fixes-20261229/`
 ## Locked CUDA runtime
 
 `requirements-lock-cuda-windows.txt`: torch 2.13.0+cu126, torchvision 0.28.0+cu126,
-transformers 5.23.0, no Ultralytics.
+transformers 5.25.0, no Ultralytics. The baseline, size sweep, miss analysis,
+parity failure and soak below ran with transformers 5.23.0, the version locked
+before the dependency patch of 29 December. Under 5.25.0 the 512 px predictions
+on all clean, dim and blur photos are identical, and the parity result is the same.
 
 `scripts/benchmark_public.py` (the baseline and size sweep below) also needs
 `torchmetrics==1.9.0` and `faster-coco-eval==1.8.0`, which are not in the lock.
@@ -209,6 +212,22 @@ Code at commit `a1deb2e`.
 The three CCTV-style clip tests need the `ffmpeg` program, which neither image
 contains, so they ran only on Windows. Container dependency locks are unchanged
 from `3f31343`; the images were not scanned again.
+
+## Windows CUDA environment audit, 29 December
+
+`pip-audit` 2.10.1 on the installed packages, run from a separate environment.
+
+| Environment | Known vulnerabilities |
+|---|---|
+| Built from the updated lock | pillow 13.0.0, CVE-2026-137940; no fixed version listed |
+| Built from the old lock | the same, and transformers 5.23.0, CVE-2026-145808, fixed in 5.25.0 |
+
+`pip-audit` cannot look up the `+cu126` builds of torch and torchvision, so their
+base versions 2.13.0 and 0.28.0 were audited separately: none found. **Not
+covered:** the NVIDIA libraries bundled in the torch wheels, other native code
+inside wheels, and the Python interpreter. The Windows environment runs Python
+3.13.2; the Linux image pins 3.13.18, and the releases between them include
+security fixes, so update the Windows interpreter.
 
 ## Soak test, 62 minutes
 
