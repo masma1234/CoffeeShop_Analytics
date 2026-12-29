@@ -4,6 +4,7 @@ Frames are offered at a fixed rate and only the newest one is kept, as a camera
 would. Measures speed, latency, drops, memory and disk growth; not accuracy.
 """
 import argparse
+from array import array
 import json
 from pathlib import Path
 import sys
@@ -22,6 +23,19 @@ def percentile(values: list, q: float) -> float | None:
     return ordered[min(len(ordered) - 1, round(q / 100 * (len(ordered) - 1)))]
 
 
+def trend(samples: list, warmup_minutes: int = 15) -> dict:
+    """samples: (minute, bytes). Least-squares slope after the warm-up, in MB per hour."""
+    kept = [(m, v / 1e6) for m, v in samples if m > warmup_minutes and v is not None]
+    result = {"warmup_minutes": warmup_minutes, "minutes_used": len(kept), "mb_per_hour": None,
+              "first_mb": round(kept[0][1]) if kept else None, "last_mb": round(kept[-1][1]) if kept else None}
+    if len(kept) >= 2:
+        mean_m = sum(m for m, _ in kept) / len(kept)
+        mean_v = sum(v for _, v in kept) / len(kept)
+        spread = sum((m - mean_m) ** 2 for m, _ in kept)
+        result["mb_per_hour"] = 60 * sum((m - mean_m) * (v - mean_v) for m, v in kept) / spread
+    return result
+
+
 class PacedLoop:
     """Stands in for the live decoder: a thread offers frames at `fps`, looping the file."""
 
@@ -29,7 +43,7 @@ class PacedLoop:
         self.source, self.fps, self.duration, self.on_minute = source, fps, duration, on_minute
         self.dropped = type("Dropped", (), {"value": 0})()
         self.offered = 0
-        self.latencies: list = []
+        self.latencies = array("d")  # 8 bytes a frame, so the harness barely shows in the memory trend
         self.latest: tuple | None = None
         self.ready = threading.Condition()
         self.stop = False
@@ -126,6 +140,7 @@ def main() -> int:
                         "dropped_total": reader.dropped.value, "fps": len(window) / 60,
                         "latency_ms_p50": percentile(window, 50), "latency_ms_p95": percentile(window, 95),
                         "rss_bytes": resources["sampled_process_tree_peak_rss_bytes"],
+                        "private_bytes": resources["sampled_private_bytes_median"],
                         "gpu_memory_used_mib": resources["gpu_device_peak_memory_used_mib"],
                         "gpu_utilization_percent": resources["gpu_device_peak_utilization_percent"],
                         "database_bytes": size(), "power_plugged": None if battery is None else battery.power_plugged})
@@ -167,6 +182,8 @@ def main() -> int:
         "rss_bytes_first_minute": samples[0]["rss_bytes"] if samples else None,
         "rss_bytes_last_minute": samples[-1]["rss_bytes"] if samples else None,
         "rss_bytes_peak": max((s["rss_bytes"] for s in samples), default=None),
+        "private_memory_trend": {role: trend([(s["minute"], s["private_bytes"][role]) for s in samples])
+                                 for role in ("parent", "children")},
         "gpu_memory_mib_idle": gpu_idle, "gpu_memory_mib_peak": max((s["gpu_memory_used_mib"] or 0 for s in samples), default=None),
         "database_bytes": database_bytes, "bytes_per_processed_frame": database_bytes / processed if processed else None,
         "projected_gib_per_12h": database_bytes / elapsed * 12 * 3600 / 2 ** 30,
