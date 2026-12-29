@@ -14,9 +14,17 @@ status or original dates of historical audit evidence.
   Windows/Linux test jobs and the image vulnerability gate passed. The only failing
   step was the missing root `LICENSE`. This replaces the earlier statements below
   about 62 high/critical matches, which describe the original baseline.
-- The local branch `fix/footage-ready-20261229` is not pushed, so GitHub Actions has
-  not run it. It moves the pinned actions to Node 24 releases (checkout v7.0.1,
-  setup-python v7.1.0, upload-artifact v7.0.2) and pins `ubuntu-24.04`.
+- The branch `fix/footage-ready-20261229` is pushed, not merged. It moves the pinned
+  actions to Node 24 releases (checkout v7.0.1, setup-python v7.1.0,
+  upload-artifact v7.0.2) and pins `ubuntu-24.04`.
+- [run 52612137659](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52612137659) on its commit `ee53a33`: all four test jobs passed.
+  `image-security` failed on 13 HIGH and 0 critical matches (86 matches in all,
+  94 SBOM components): glibc and OpenSSL in the base image, and Transformers
+  5.23.0. It also failed the root-LICENSE step. **The zero-finding scan of 17
+  November no longer holds for those same pins.**
+- The 13 were patched: a newer pinned base image and packages, and Transformers
+  5.25.0. A local scan of the rebuilt image found 1 medium match (pillow 13.0.0,
+  no fix listed), no high or critical, and 101 SBOM components.
 - Still required from the owner: a source license, footage permission and a
   retention period, acceptance thresholds, the POS export to support, and any
   publication or deployment.

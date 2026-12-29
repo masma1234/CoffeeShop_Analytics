@@ -126,7 +126,11 @@ application does it. Calibration split only; the test split was not scored again
 |---|---|---:|---:|---:|
 | 512 | 0.55 / 0.45 / 0.55 | 0.474 | 58 / 31 | 0.545 |
 | 640 | 0.65 / 0.50 / 0.60 | 0.530 | 65 / 22 | 0.616 |
-| 512 plus crop | 0.55 / 0.50 / 0.60 | 0.437 | 60 / 25 | 0.574 |
+| 512 plus crop | 0.55 / 0.50 / 0.60 | not comparable | 60 / 25 | 0.574 |
+
+mAP needs every low-score proposal, and at that floor the crop merge passes the
+score of a box cut by the crop edge to any larger box around it. The application
+merges only boxes already above their thresholds, as the cup columns do.
 
 Speed: the soak clip offered at 60 fps for 3 minutes per setup, so the rate is
 not capped, each with its thresholds above.
@@ -141,8 +145,8 @@ not capped, each with its thresholds above.
 each run, mostly other containers. The same 512 setup reached 13.8 fps in the
 soak below, so these rates are not this laptop's capacity; use them to compare
 setups. Two runs of 512 differ by 14 % in rate. In detector time, 640 costs about
-30 to 40 ms more than 512, and a crop roughly doubles it. In this proxy 640 is
-both more accurate and faster than the crop. A real counter crop must be drawn
+30 to 40 ms more than 512, and a crop roughly doubles it. In this proxy 640 has
+the higher cup F1 and is faster than the crop. A real counter crop must be drawn
 and measured on the cafe camera.
 
 ## Ledger growth

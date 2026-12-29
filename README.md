@@ -13,10 +13,11 @@ The source is public at [CoffeeShop_Analytics](https://github.com/masma1234/Coff
 Public source availability does not establish production readiness.
 
 **Status, 29 December 2026.** The `fix/footage-ready-20261229` branch is engineering
-work for the arrival of real footage. It is local: not pushed, not run by GitHub
-Actions. On the previous published head `3f31343`, the four Windows/Linux test
-jobs and the vulnerability gate passed; the only failing CI step was the missing
-root LICENSE, which only the owner can choose. No cafe accuracy has been measured.
+work for the arrival of real footage. It is pushed, not merged. On its commit
+`ee53a33` the four Windows/Linux test jobs passed, and the image job failed on 13
+HIGH matches in the locks and base image and on the missing root LICENSE, which
+only the owner can choose. The 13 have since been patched. No cafe accuracy has
+been measured.
 See [the status page](IMPLEMENTATION_STATUS.md) and
 [the handoff](docs/PROJECT_HANDOFF.md).
 
@@ -68,8 +69,8 @@ The setup commands below retain the original YOLO compatibility environment,
 which includes AGPL dependencies. For the owner's preferred RT-DETR direction,
 `Dockerfile.permissive` and `requirements-lock-permissive-linux.txt` define a
 separate, locally verified Python 3.13/Linux CPU profile without Ultralytics or
-THOP. It pins Transformers 5.23.0 and passes native inference, the complete test
-profile and the vulnerability gate. Source licensing, native-library notices,
+THOP. It pins Transformers 5.25.0. Vulnerability results are dated; see
+[release gates](GITHUB_READINESS.md). Source licensing, native-library notices,
 reference/data rights and real cafe validation still block production approval.
 The original `Dockerfile` remains legacy YOLO compatibility and retains its known
 Debian findings. Use `-f Dockerfile.permissive` for the recommended profile.
@@ -197,9 +198,9 @@ There is no deployed cloud service. Render private networking does not establish
 internet egress denial; see [current release gates](GITHUB_READINESS.md).
 The 1 GiB container check uses a tiny untrained integration model. Actual
 pretrained parity ran separately with 2 GiB; neither establishes sustained
-full-model capacity. The verified production image has 46 Python distributions;
-Trivy additionally inventories vendored metadata, reporting 58 Python entries
-and 35 OS packages in its 94-component SBOM.
+full-model capacity. The production image verified on 17 November had 46 Python
+distributions; Trivy additionally inventoried vendored metadata, reporting 58
+Python entries and 35 OS packages in its 94-component SBOM.
 
 ## Evidence, licensing and publication
 
@@ -221,7 +222,7 @@ No owner-selected source LICENSE exists. Ultralytics 8.3.163 and ultralytics-tho
 declare AGPL-3.0; their obligations are separate from the license the owner chooses
 for original project code. Checkpoint, dataset and reference-document rights also
 need separate review. See the licensing options in the post-publication audit.
-The recommended image passed its dated vulnerability gate; source licensing,
+The recommended image's vulnerability results are dated; source licensing,
 third-party rights and production validation remain unresolved. The owner
 authorized this source publication on 18 November. History rewriting, reference
 removal, visibility changes and deployment remain unauthorized. Future changes

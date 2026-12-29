@@ -8,7 +8,7 @@ preparing or publishing this handoff is not a new model evaluation or test run.
 This section supersedes the 18 November text below where they differ.
 
 - Branch `fix/footage-ready-20261229`, created from `3f31343` on
-  `audit/deep-clean-20261115`. Local commits only: not pushed, not merged.
+  `audit/deep-clean-20261115`. Pushed, not merged, no pull request.
 - Scope: the engineering list for processing real footage (tracker, traffic,
   camera motion, split policy, POS, video decoding, detector, evaluation, storage,
   training script, live mode). Details in
@@ -21,11 +21,11 @@ This section supersedes the 18 November text below where they differ.
   train only if the errors justify it, choose settings on validation, and run one
   locked test.
 - An independent review of the branch found further gaps, fixed in `a834976` and
-  `a1deb2e`. After them the local gate and container checks passed. The updated
-  GitHub workflow has never run.
-- **Next step:** push and open a pull request only if the owner asks; let GitHub
-  Actions run the updated workflow (new action versions, `ubuntu-24.04`). Its CPU
-  jobs and images likely skip the three CCTV-style clip tests (no `ffmpeg`).
+  `a1deb2e`.
+- [run 52612137659](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52612137659) on `ee53a33`: the four test jobs passed; `image-security` failed on 13
+  HIGH matches and the missing LICENSE. The 13 are patched and the workflow now
+  installs `ffmpeg`. Current results: [release gates](../GITHUB_READINESS.md).
+- **Next step:** open a pull request or merge only if the owner asks.
 
 ## Start here
 
