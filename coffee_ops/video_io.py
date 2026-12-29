@@ -30,11 +30,13 @@ def decode_frames(container,stream):
     Truncation is judged by demuxed packets: an edit list (stream-copied trim)
     legitimately yields fewer frames than the file stores.
     """
-    previous,first,index,packets,interval=None,None,0,0,Fraction(0)
+    previous,first,index,packets,interval,end=None,None,0,0,Fraction(0),Fraction(0)
     for packet in container.demux(stream):
         if packet.size:
             if packet.is_corrupt:raise OSError("Truncated or corrupt video packet")
             packets+=1
+            # A variable-rate recording may hold its last frame for seconds; the packet says how long.
+            if packet.pts is not None and packet.duration:end=max(end,(packet.pts+packet.duration)*packet.time_base)
         for frame in packet.decode():
             position=source_position(frame,previous)
             if first is None:first=position
@@ -47,7 +49,7 @@ def decode_frames(container,stream):
     else:
         # Matroska and similar store a duration but no frame count.
         declared=_declared_end(container,stream)
-        reached=None if previous is None else previous+interval
+        reached=None if previous is None else max(previous+interval,end)
         if declared is not None and reached is not None and reached<declared-max(Fraction(1,2),5*interval):
             raise OSError("Truncated video: ends before its declared duration")
 

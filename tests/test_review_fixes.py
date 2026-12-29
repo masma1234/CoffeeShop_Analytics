@@ -105,6 +105,37 @@ class TruncatedMatroska(TempCase):
         with self.assertRaisesRegex(OSError, "Truncated"):
             read(cut)
 
+    def test_a_long_final_frame_is_not_truncation(self):
+        import av
+        path = self.root / "held.mkv"
+        with av.open(str(path), "w") as container:
+            stream = container.add_stream("mpeg4", rate=10)
+            stream.width, stream.height, stream.pix_fmt = 128, 96, "yuv420p"
+            stream.codec_context.time_base = Fraction(1, 1000)
+            noise = np.random.default_rng(1).integers(0, 255, (96, 128, 3), np.uint8)
+            packets = []
+            for i in range(30):
+                frame = av.VideoFrame.from_ndarray(np.roll(noise, i, 1), format="bgr24")
+                frame.pts, frame.time_base = i * 100, Fraction(1, 1000)
+                packets += stream.encode(frame)
+            packets += stream.encode()
+            for packet in packets:
+                packet.duration = 8000 if packet is packets[-1] else 100  # held, as motion-triggered CCTV writes
+                container.mux(packet)
+
+        def read(source):
+            reader = VideoInput(str(source))
+            try:
+                return len(list(reader))
+            finally:
+                reader.close()
+
+        self.assertEqual(read(path), 30)
+        cut = self.root / "held-cut.mkv"
+        cut.write_bytes(path.read_bytes()[:path.stat().st_size * 3 // 4])  # past the keyframe
+        with self.assertRaisesRegex(OSError, "Truncated"):
+            read(cut)
+
 
 class AfterPurge(TempCase):
     def test_footage_from_a_purged_day_is_refused(self):
