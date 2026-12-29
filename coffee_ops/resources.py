@@ -12,7 +12,7 @@ class ResourceMonitor:
     def __init__(self):
         self.root=psutil.Process();self.stop_event=threading.Event();self.started=time.perf_counter()
         self.cpu={};self.gpu_samples=0;self.gpu_peak_util=None;self.gpu_peak_memory=None;self.peak_rss=0;self.thread=None
-        self.private={"parent":[],"children":[]}
+        self.private:dict[str,list[int]]={"parent":[],"children":[]}
         self.smi=shutil.which("nvidia-smi")
 
     def sample(self):
