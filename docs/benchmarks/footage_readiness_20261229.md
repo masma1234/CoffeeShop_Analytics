@@ -123,7 +123,7 @@ values. Per 12-hour day per camera:
 
 | Scene | 5 fps | 13.8 fps (rate reached in the soak) |
 |---|---:|---:|
-| 14 tracks | 1.3 GB | 3.7 GB |
+| 14 tracks | 1.3 GB | 3.6 GB |
 | 33 tracks | 3.2 GB | 8.8 GB |
 
 ## Tracking metrics
