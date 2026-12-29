@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import tempfile
+from types import SimpleNamespace
 import unittest
 from collections import Counter
 from fractions import Fraction
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from coffee_ops.video_io import _declared_end
 from coffee_ops.cli import main
 from coffee_ops.config import Config
 from coffee_ops.pilot_evaluation import bootstrap, detection_stats, evaluate_sessions
@@ -187,6 +189,14 @@ class CameraCheck(TempCase):
                 for i in range(30):
                     pipe.process(i, i / 5, [], image=image)
                 self.assertEqual(pipe.health("running")["camera_motion_check"], expected)
+
+
+class DurationTag(unittest.TestCase):
+    def test_an_unreadable_tag_is_ignored(self):
+        container = SimpleNamespace(duration=None, streams=[])
+        for tag in ("", "N/A", "12", "00:aa:00"):
+            stream = SimpleNamespace(metadata={"DURATION": tag}, duration=None)
+            self.assertIsNone(_declared_end(container, stream), tag)
 
 
 if __name__ == "__main__":

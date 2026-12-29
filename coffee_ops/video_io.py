@@ -56,8 +56,11 @@ def _declared_end(container,stream):
     """Where the video should end, in seconds, or None when the file does not say."""
     tag=stream.metadata.get("DURATION")  # Matroska per-stream "HH:MM:SS.fraction"
     if tag:
-        hours,minutes,seconds=tag.split(":")
-        return 3600*int(hours)+60*int(minutes)+Fraction(seconds)
+        try:
+            hours,minutes,seconds=tag.split(":")
+            return 3600*int(hours)+60*int(minutes)+Fraction(seconds)
+        except ValueError:
+            pass  # unreadable tag: fall back to the other durations
     if stream.duration is not None:return (stream.duration+(stream.start_time or 0))*stream.time_base
     # A container duration covers its longest stream, so trust it only for video alone.
     if container.duration and len(container.streams)==1:return Fraction(container.duration,1000000)
