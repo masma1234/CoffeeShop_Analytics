@@ -34,9 +34,18 @@ class _Track:
     frames: int = 1
 
 
+# Fastest motion the gate allows, in frame widths per second, so it scales with resolution.
+DEFAULT_MAX_SPEED_WIDTHS = 0.5
+# Cap on unseen time used for the gate; a long occlusion must not open the whole frame.
+MAX_GATE_SECONDS = 0.5
+
+
 class KalmanTracker:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, frame_width: int | None = None):
         self.config = config
+        widths = config.get("max_speed_widths_per_second", DEFAULT_MAX_SPEED_WIDTHS)
+        # Without a frame width the gate stays at the fixed max_distance_pixels.
+        self.max_speed = widths * frame_width if frame_width else 0.0
         self.tracks: list[_Track] = []
         self.next_id = 1
         self.previous_time: float | None = None
@@ -52,6 +61,11 @@ class KalmanTracker:
         x1, y1, x2, y2 = det.bbox
         return np.array([(x1+x2)/2, (y1+y2)/2])
 
+    def _gate(self, track: _Track, seconds: float) -> float:
+        x1, y1, x2, y2 = track.detection.bbox
+        derived = self.max_speed * min(seconds, MAX_GATE_SECONDS) + max(x2-x1, y2-y1) if self.max_speed else 0.0
+        return max(self.config["max_distance_pixels"], derived)
+
     def update(self, detections: list[Detection], timestamp: float) -> list[Observation]:
         if isinstance(timestamp, bool) or not math.isfinite(timestamp):
             raise ValueError("Tracker timestamp must be finite")
@@ -64,20 +78,26 @@ class KalmanTracker:
         self.tracks = [t for t in self.tracks if timestamp-t.last_seen <= self.config["max_age_seconds"]]
         transition = np.eye(4)
         transition[0, 2] = transition[1, 3] = dt
+        # Velocity random walk: resting objects stay free to start moving.
+        velocity_noise = (self.max_speed or self.config["max_distance_pixels"]) ** 2
+        noise = np.diag([1., 1., velocity_noise, velocity_noise]) * max(dt, 0.001)
         for track in self.tracks:
             track.state = transition @ track.state
-            track.covariance = transition @ track.covariance @ transition.T + np.eye(4) * max(dt, 0.001)
+            track.covariance = transition @ track.covariance @ transition.T + noise
             track.frames += 1
         cost = np.full((len(self.tracks), len(detections)), 1e6)
         for i, track in enumerate(self.tracks):
+            gate = self._gate(track, timestamp-track.last_seen)
+            # One frame interval for the cost, so a long-unseen track cannot outbid a current one.
+            scale = self._gate(track, dt)
             for j, det in enumerate(detections):
                 distance = float(np.linalg.norm(track.state[:2] - self._measurement(det)))
-                if track.detection.class_id == det.class_id and distance <= self.config["max_distance_pixels"]:
+                if track.detection.class_id == det.class_id and distance <= gate:
                     old = track.detection.bbox
                     w, h = old[2]-old[0], old[3]-old[1]
                     cx, cy = track.state[:2]
                     predicted = (cx-w/2, cy-h/2, cx+w/2, cy+h/2)
-                    cost[i, j] = 0.6 * distance/self.config["max_distance_pixels"] + 0.4 * (1-iou(predicted, det.bbox))
+                    cost[i, j] = 0.6 * distance/scale + 0.4 * (1-iou(predicted, det.bbox))
         rows, cols = linear_sum_assignment(cost)
         assigned: set[int] = set()
         hmat = np.eye(2, 4)

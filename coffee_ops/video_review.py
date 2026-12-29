@@ -61,6 +61,7 @@ def prepare_video(source,directory,model_directory=None,device="cpu"):
     cfg["model"].update(backend="rtdetr_v2",version=version,weights=str(model/"model.safetensors"),
         metadata=str(destination/"model_metadata.json"),checkpoint_directory=str(model),device=device,image_size=512,half=device.startswith("cuda"))
     cfg["pos"].update(mode="camera_only",sku_classes={})
+    cfg["tracker"].update(max_distance_pixels=max(20,round(info["width"]*.05)),max_speed_widths_per_second=.5)
     cfg["rules"]["authorized_product_zones"]={};cfg["rules"]["movement_seconds"]=.5;cfg["rules"]["low_confidence"]=.15
     cfg["rules"]["product_evidence"]={"interaction_distance_pixels":max(20,round(info["width"]*.12)),
         "movement_pixels":max(3,round(info["width"]*.006)),"minimum_interaction_seconds":.3,"max_gap_seconds":.5}

@@ -30,7 +30,7 @@ class Pipeline:
         self.camera_id, self.run_id = camera_id, run_id
         self.start = utc(start)
         self.camera = config.camera(camera_id)
-        self.tracker = KalmanTracker(config.data["tracker"])
+        self.tracker = KalmanTracker(config.data["tracker"], self.camera["width"])
         self.engine = EventEngine(config, camera_id, run_id)
         self.alerts = AlertEngine(config.data["rules"], camera_id, run_id)
         self.previous_frame = -1
