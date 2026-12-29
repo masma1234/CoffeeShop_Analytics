@@ -16,6 +16,17 @@ class MissCauses(unittest.TestCase):
         # Above a higher floor the weak proposal is no longer a candidate.
         self.assertEqual(analyse(rows, .5)["cup"]["misses_by_size"]["no_candidate"]["small"], 1)
 
+    def test_threshold_rejects_report_the_score_of_their_best_box(self):
+        cup = lambda box, score=None: {"class_id": 47, "bbox": box, **({"confidence": score} if score else {})}
+        truth = [cup([0, 0, 20, 20]), cup([100, 100, 150, 150])]
+        rows = [{"id": 1, "truth": truth, "predictions": [
+            cup([0, 0, 20, 20], .04), cup([0, 0, 20, 18], .31),  # best of two weak boxes counts
+            cup([100, 100, 150, 150], .9)]}]
+        result = analyse(rows, .001)["cup"]
+        self.assertEqual(result["rejected_scores"], [.31])
+        self.assertEqual(result["rejected_score_bands"],
+                         {"<0.1": 0, "0.1-0.2": 0, "0.2-0.3": 0, "0.3-0.4": 1, "0.4+": 0})
+
 
 if __name__ == "__main__":
     unittest.main()

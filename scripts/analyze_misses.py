@@ -11,9 +11,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from coffee_ops.pilot_evaluation import MISSES, SIZES, detection_stats, detection_summary  # noqa: E402
+from coffee_ops.tracker import iou  # noqa: E402
 
 CLASSES = {1: "person", 44: "bottle", 47: "cup"}
 THRESHOLDS = {1: .55, 44: .45, 47: .55}
+BANDS = (("<0.1", .1), ("0.1-0.2", .2), ("0.2-0.3", .3), ("0.3-0.4", .4), ("0.4+", 1.01))
 
 
 def analyse(rows: list, floor: float) -> dict:
@@ -21,7 +23,17 @@ def analyse(rows: list, floor: float) -> dict:
     frames = [(r["id"], r["truth"], [d for d in r["predictions"] if d["confidence"] >= floor]) for r in rows]
     stats, errors = detection_stats(frames, CLASSES, THRESHOLDS)
     result = detection_summary([stats], CLASSES)["per_class"]
-    for name, item in result.items():
+    proposals = {frame: found for frame, _, found in frames}
+    for cid, name in CLASSES.items():
+        item = result[name]
+        # Best weak box on each object that only the threshold rejected.
+        scores = sorted(max(d["confidence"] for d in proposals[e["frame"]]
+                            if d["class_id"] == cid and d["confidence"] < THRESHOLDS[cid]
+                            and iou(tuple(e["bbox"]), tuple(d["bbox"])) >= .5)
+                        for e in errors if e["class"] == name and e["category"] == "rejected_by_threshold")
+        item["rejected_scores"] = [round(s, 4) for s in scores]
+        bands = Counter(next(label for label, limit in BANDS if s < limit) for s in scores)
+        item["rejected_score_bands"] = {label: bands[label] for label, _ in BANDS}
         table: dict = {m: Counter() for m in MISSES}
         for error in errors:
             if error["class"] == name and error["category"] in table:
@@ -47,7 +59,8 @@ def main() -> None:
     for floor, classes in result["floors"].items():
         for name, c in classes.items():
             print(f"floor {floor} {name}: tp {c['tp']} fp {c['fp']} fn {c['fn']} recall {c['recall']:.3f} "
-                  f"precision {c['precision']:.3f} AP50 {c['AP50']:.3f} misses {c['misses_by_size']}")
+                  f"precision {c['precision']:.3f} AP50 {c['AP50']:.3f} misses {c['misses_by_size']} "
+                  f"rejected scores {c['rejected_score_bands']}")
 
 
 if __name__ == "__main__":

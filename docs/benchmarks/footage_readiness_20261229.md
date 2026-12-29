@@ -70,6 +70,19 @@ Most misses are a scoring problem rather than an unseen object, which is what th
 tracker's low-score second pass addresses. Counting only proposals of 0.1 or more
 (what the second pass can use) gives 73, 11 and 11.
 
+Score of the best correct box for each cup that only the threshold rejected
+(512 px, `analyze_misses.py`):
+
+| Split | Cups | Below 0.1 | 0.1 to 0.2 | 0.2 to 0.3 | 0.3 to 0.4 | 0.4 to 0.55 | Median |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Test | 77 | 4 | 16 | 14 | 17 | 26 | 0.34 |
+| Calibration | 52 | 6 | 13 | 4 | 12 | 17 | 0.32 |
+
+The scores are spread over the whole range, so no lower threshold recovers most
+of these cups without also admitting weaker false boxes. This is diagnosis only:
+no threshold changed. The 0.55 cup threshold was selected by F1 on the
+calibration split, and any new one must be selected there too.
+
 ## Input size
 
 Chosen on the calibration split only. Fixed thresholds 0.55/0.45/0.55:
