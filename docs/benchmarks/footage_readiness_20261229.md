@@ -226,6 +226,25 @@ it recovered that the final gate loses (recalls 0.76 and 0.60), 45 had three or
 more consecutive misses while the cup moved. These scenes hold one object, so they
 show the cost of a tight gate and not the false handoffs of a wide one.
 
+## How often the doubt rule fires
+
+A person box below the confirmation threshold now casts doubt on table, counter
+and pickup zones and on door lines (crossings are never suppressed). The soak
+clip was replayed once, all 900 frames, with a door line added at x=920:
+
+| Marked uncertain | Frames |
+|---|---:|
+| Table zone | 1 of 900 |
+| Counter zone | 414 of 900 |
+| Door line | 270 of 900 |
+| Any of the three | 628 of 900 |
+| Frame with at least one borderline person box | 900 of 900 |
+
+Traffic reporting leaves intervals with an uncertain door line out of observed
+time, so on a scene like this it would cover far less of the day. The clip is one
+crowded public photo with a moving patch, so these shares are not a cafe rate.
+Check them on validation footage before relying on door counts or coverage.
+
 ## Tests and container checks
 
 Code at commit `a1deb2e`.
