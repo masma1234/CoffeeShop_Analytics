@@ -91,10 +91,17 @@ Score of the best correct box for each cup that only the threshold rejected
 | Test | 77 | 4 | 16 | 14 | 17 | 26 | 0.34 |
 | Calibration | 52 | 6 | 13 | 4 | 12 | 17 | 0.32 |
 
-The scores are spread over the whole range, so no lower threshold recovers most
-of these cups without also admitting weaker false boxes. This is diagnosis only:
-no threshold changed. The 0.55 cup threshold was selected by F1 on the
-calibration split, and any new one must be selected there too.
+Lowering the cup threshold recovers some of them at a high price. Calibration
+split, 512 px:
+
+| Cup threshold | 0.55 | 0.50 | 0.45 | 0.40 | 0.30 | 0.20 | 0.10 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| True positives | 58 | 61 | 65 | 75 | 87 | 91 | 104 |
+| False positives | 31 | 41 | 73 | 117 | 230 | 585 | 2036 |
+| F1 | 0.545 | 0.540 | 0.496 | 0.475 | 0.395 | 0.228 | 0.092 |
+
+This is diagnosis only: no threshold changed. 0.55 has the best F1 of these on
+the calibration split, and any new threshold must be selected there too.
 
 ## Input size
 
