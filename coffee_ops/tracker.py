@@ -37,7 +37,7 @@ class _Track:
 
 # Fastest motion the gate allows, in frame widths per second, so it scales with resolution.
 DEFAULT_MAX_SPEED_WIDTHS = 0.5
-# Cap on unseen time used for the gate; a long occlusion must not open the whole frame.
+# Cap on the frame interval used for the gate; a stalled feed must not open the whole frame.
 MAX_GATE_SECONDS = 0.5
 
 
@@ -67,13 +67,13 @@ class KalmanTracker:
         derived = self.max_speed * min(seconds, MAX_GATE_SECONDS) + max(x2-x1, y2-y1) if self.max_speed else 0.0
         return max(self.config["max_distance_pixels"], derived)
 
-    def _associate(self, tracks: list[_Track], detections: list[Detection], timestamp: float,
+    def _associate(self, tracks: list[_Track], detections: list[Detection],
                    dt: float, minimum_iou: float = 0) -> list[tuple[_Track, int]]:
         cost = np.full((len(tracks), len(detections)), 1e6)
         for i, track in enumerate(tracks):
-            gate = self._gate(track, timestamp-track.last_seen)
-            # One frame interval for the cost, so a long-unseen track cannot outbid a current one.
-            scale = self._gate(track, dt)
+            # One frame interval around the predicted position. Widening it with unseen time would
+            # hand a vanished track's identity to a different object that appears elsewhere.
+            gate = self._gate(track, dt)
             for j, det in enumerate(detections):
                 distance = float(np.linalg.norm(track.state[:2] - self._measurement(det)))
                 if track.detection.class_id == det.class_id and distance <= gate:
@@ -82,7 +82,7 @@ class KalmanTracker:
                     cx, cy = track.state[:2]
                     overlap = iou((cx-w/2, cy-h/2, cx+w/2, cy+h/2), det.bbox)
                     if overlap >= minimum_iou:
-                        cost[i, j] = 0.6 * distance/scale + 0.4 * (1-overlap)
+                        cost[i, j] = 0.6 * distance/gate + 0.4 * (1-overlap)
         rows, cols = linear_sum_assignment(cost)
         return [(tracks[i], int(j)) for i, j in zip(rows, cols) if cost[i, j] < 1e6]
 
@@ -119,14 +119,14 @@ class KalmanTracker:
             track.frames += 1
         assigned: set[int] = set()
         supported: set[int] = set()
-        for track, j in self._associate(self.tracks, detections, timestamp, dt):
+        for track, j in self._associate(self.tracks, detections, dt):
             self._correct(track, detections[j], timestamp, False)
             assigned.add(j)
             supported.add(track.id)
         if low_score and self.config.get("low_score_association", True):
             # Second pass: weak proposals may extend a confirmed track, never start one.
             waiting = [t for t in self.tracks if t.id not in supported and t.hits >= self.config["min_hits"]]
-            for track, j in self._associate(waiting, low_score, timestamp, dt, minimum_iou=.2):
+            for track, j in self._associate(waiting, low_score, dt, minimum_iou=.2):
                 self._correct(track, low_score[j], timestamp, True)
         self.new_tracks = len(detections)-len(assigned)
         if len(self.tracks) + self.new_tracks > self.config["max_tracks"]:

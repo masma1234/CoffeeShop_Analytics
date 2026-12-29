@@ -62,9 +62,21 @@ def load_rows(manifest: Path, split: str) -> list:
     return rows
 
 
-def refuse_benchmark_photos(manifest: Path, benchmark: Path) -> str:
+def dataset_digest(manifest: Path) -> str:
+    """The manifest with every image and label it names, so an edited label stops a resume."""
+    digest = hashlib.sha256(manifest.read_bytes())
+    for item in json.loads(manifest.read_text(encoding="utf-8"))["images"]:
+        for name in ("image", "label"):
+            digest.update(file_hash(str(manifest.parent / item[name])).encode())
+    return digest.hexdigest()
+
+
+def refuse_benchmark_photos(manifest: Path, benchmark: Path, allow_unchecked: bool = False) -> str:
     """The public evaluation photos must never be trained or tuned on."""
     if not benchmark.is_file():
+        if not allow_unchecked:
+            raise FileNotFoundError(f"benchmark manifest not found: {benchmark}. Point --benchmark-manifest at it, "
+                                    "or pass --allow-unchecked-benchmark on a machine that never had those photos")
         return "benchmark manifest not available; overlap not checked"
     from PIL import Image
     frozen = json.loads(benchmark.read_text(encoding="utf-8"))["images"]
@@ -147,6 +159,7 @@ def parse(argv):
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--minimum-examples", type=int, default=20)
     parser.add_argument("--benchmark-manifest", type=Path, default=BENCHMARK)
+    parser.add_argument("--allow-unchecked-benchmark", action="store_true")
     parser.add_argument("--resume", action="store_true", help="continue from OUTPUT/last.pt with identical settings")
     args = parser.parse_args(argv)
     if min(args.epochs, args.batch, args.accumulation, args.image_size) < 1:
@@ -162,7 +175,7 @@ def main(argv=None) -> int:
     audit = validate_dataset(str(args.data), args.minimum_examples)
     if not audit["valid"]:
         raise ValueError("Dataset is not ready: " + "; ".join(audit["errors"][:5]))
-    guard = refuse_benchmark_photos(args.data, args.benchmark_manifest)
+    guard = refuse_benchmark_photos(args.data, args.benchmark_manifest, args.allow_unchecked_benchmark)
     last = args.output / "last.pt"
     if args.resume and not last.is_file():
         raise FileNotFoundError(f"Nothing to resume: {last}")
@@ -176,7 +189,7 @@ def main(argv=None) -> int:
     settings = {key: getattr(args, key) for key in ("batch", "accumulation", "image_size", "freeze", "backbone_lr",
                                                     "head_lr", "weight_decay", "seed", "device")}
     settings.update(augment=not args.no_augment, amp=not args.no_amp and args.device.startswith("cuda"),
-                    data_sha256=audit["manifest_sha256"],
+                    data_sha256=dataset_digest(args.data),
                     checkpoint_sha256=file_hash(str(args.checkpoint / "model.safetensors")))
 
     import torch

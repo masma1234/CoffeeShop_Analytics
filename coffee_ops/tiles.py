@@ -22,31 +22,29 @@ def merge(passes: list[tuple[tuple, list[Detection]]], width: int, height: int) 
         for d in detections:
             box = (d.bbox[0] + x, d.bbox[1] + y, d.bbox[2] + x, d.bbox[3] + y)
             found.append((Detection(d.class_id, box, d.confidence), region))
-    kept: list[tuple[Detection, tuple]] = []
-    for d, region in sorted(found, key=lambda item: item[0].confidence, reverse=True):
-        duplicate = False
-        for index, (other, other_region) in enumerate(kept):
-            if other.class_id != d.class_id:
-                continue
-            if iou(d.bbox, other.bbox) > .5:
-                duplicate = True
-                break
-            if region == other_region:
+    area = lambda box: (box[2] - box[0]) * (box[3] - box[1])
+    confidence = [d.confidence for d, _ in found]
+    fragments: set[int] = set()
+    # Smallest first, so a score passes on through a fragment that is itself cut off.
+    for i in sorted(range(len(found)), key=lambda n: area(found[n][0].bbox)):
+        d, region = found[i]
+        if not _cut(d.bbox, region, frame):
+            continue
+        for j, (other, other_region) in enumerate(found):
+            if other_region == region or other.class_id != d.class_id or area(other.bbox) <= area(d.bbox):
                 continue
             overlap = (max(0, min(d.bbox[2], other.bbox[2]) - max(d.bbox[0], other.bbox[0]))
                        * max(0, min(d.bbox[3], other.bbox[3]) - max(d.bbox[1], other.bbox[1])))
-            area = lambda b: (b[2] - b[0]) * (b[3] - b[1])
-            small, small_region, big = ((d, region, other) if area(d.bbox) <= area(other.bbox)
-                                        else (other, other_region, d))
-            # A fragment cut off by a crop edge, mostly inside the other view's whole object.
-            if overlap / area(small.bbox) > .8 and _cut(small.bbox, small_region, frame):
-                if small is other:
-                    kept[index] = (d, region)  # keep the whole box, not the higher-scored fragment
-                duplicate = True
-                break
-        if not duplicate:
-            kept.append((d, region))
-    return [d for d, _ in kept]
+            # Mostly inside another view's larger box: the same object seen whole.
+            if overlap / area(d.bbox) > .8:
+                fragments.add(i)
+                confidence[j] = max(confidence[j], confidence[i])
+    survivors = [Detection(d.class_id, d.bbox, confidence[i]) for i, (d, _) in enumerate(found) if i not in fragments]
+    kept: list[Detection] = []
+    for d in sorted(survivors, key=lambda item: item.confidence, reverse=True):
+        if not any(other.class_id == d.class_id and iou(d.bbox, other.bbox) > .5 for other in kept):
+            kept.append(d)
+    return kept
 
 
 def object_pixels(config, camera_id: str, view_width_cm: float, object_cm: float = 8) -> dict:

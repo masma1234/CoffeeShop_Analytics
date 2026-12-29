@@ -250,7 +250,9 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         if config.data["pos"]["mode"] == "camera_only":
             raise ValueError("POS import disabled in camera-only mode")
         adapter = MockPOSAdapter(read_json(args.file)) if config.data["pos"]["mode"] == "mock" else FilePOSAdapter(args.file)
-        return {"imported_lines": import_orders(store, adapter, config.data["pos"])}
+        quarantined: list = []
+        imported = import_orders(store, adapter, config.data["pos"], quarantined)
+        return {"imported_lines": imported, "quarantined_lines": len(quarantined)}
     if cmd == "reconcile":
         from .reconciliation import reconcile
         return reconcile(store, config.data["pos"])

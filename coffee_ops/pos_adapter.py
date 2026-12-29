@@ -75,7 +75,8 @@ def _with_location(raw: dict, terminals: dict) -> dict:
     return {**raw, **terminals[terminal]}
 
 
-def import_orders(store: SQLiteStore, adapter: POSAdapter, config: dict) -> int:
+def import_orders(store: SQLiteStore, adapter: POSAdapter, config: dict, quarantined: list | None = None) -> int:
+    """Return the number of new order lines; `quarantined` collects rows set aside for an unmapped SKU."""
     count = 0
     quarantine = config.get("unmapped_sku") == "quarantine"
     with store.transaction():
@@ -91,6 +92,8 @@ def import_orders(store: SQLiteStore, adapter: POSAdapter, config: dict) -> int:
                 store.append("pos_quarantine", key(raw), row["timestamp"],
                              {"order_id": row["order_id"], "line_id": row["line_id"], "sku": row["sku"],
                               "reason": "unmapped_sku", "payload": raw})
+                if quarantined is not None:
+                    quarantined.append(row["sku"])
                 continue
             prior = store.order(row["id"])
             if prior and any(prior[k] != row[k] for k in ("sku", "quantity", "camera_id", "zone_id", "timestamp", "product_class", "channel", "terminal_id")):

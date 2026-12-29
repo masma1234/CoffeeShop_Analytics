@@ -50,6 +50,7 @@ class TrainingScript(unittest.TestCase):
         self.root = Path(temp.name)
         self.data = make_dataset(self.root)
         self.checkpoint = make_checkpoint(self.root / "base")
+        (self.root / "none.json").write_text('{"images": []}')
 
     def run_training(self, name, epochs, *extra):
         from scripts.train_rtdetr import main
@@ -86,6 +87,9 @@ class TrainingScript(unittest.TestCase):
             self.run_training("parts", 3, "--resume", "--head-lr", "0.001")
         with self.assertRaises(FileExistsError):
             self.run_training("straight", 2)
+        (self.root / "0.txt").write_text("0 0.5 0.5 0.2 0.2\n")
+        with self.assertRaisesRegex(ValueError, "settings"):
+            self.run_training("parts", 3, "--resume")
 
     def test_separate_rates_and_benchmark_photos_are_refused(self):
         self.run_training("rates", 1, "--freeze", "none", "--backbone-lr", "0.00002", "--head-lr", "0.0002")
@@ -97,6 +101,9 @@ class TrainingScript(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "benchmark"):
             self.run_training("leak", 1, "--benchmark-manifest", str(benchmark))
         self.assertFalse((self.root / "leak").exists())
+        (self.root / "none.json").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "benchmark"):
+            self.run_training("unchecked", 1)
 
     def test_augmentation_moves_boxes_with_the_pixels(self):
         from PIL import Image

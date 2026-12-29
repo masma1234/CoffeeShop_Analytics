@@ -30,7 +30,7 @@ def decode_frames(container,stream):
     Truncation is judged by demuxed packets: an edit list (stream-copied trim)
     legitimately yields fewer frames than the file stores.
     """
-    previous,first,index,packets=None,None,0,0
+    previous,first,index,packets,interval=None,None,0,0,Fraction(0)
     for packet in container.demux(stream):
         if packet.size:
             if packet.is_corrupt:raise OSError("Truncated or corrupt video packet")
@@ -38,10 +38,30 @@ def decode_frames(container,stream):
         for frame in packet.decode():
             position=source_position(frame,previous)
             if first is None:first=position
+            else:interval=position-previous
             previous=position
             yield index,frame,position-first
             index+=1
-    if stream.frames>0 and packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
+    if stream.frames>0:
+        if packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
+    else:
+        # Matroska and similar store a duration but no frame count.
+        declared=_declared_end(container,stream)
+        reached=None if previous is None else previous+interval
+        if declared is not None and reached is not None and reached<declared-max(Fraction(1,2),5*interval):
+            raise OSError("Truncated video: ends before its declared duration")
+
+
+def _declared_end(container,stream):
+    """Where the video should end, in seconds, or None when the file does not say."""
+    tag=stream.metadata.get("DURATION")  # Matroska per-stream "HH:MM:SS.fraction"
+    if tag:
+        hours,minutes,seconds=tag.split(":")
+        return 3600*int(hours)+60*int(minutes)+Fraction(seconds)
+    if stream.duration is not None:return (stream.duration+(stream.start_time or 0))*stream.time_base
+    # A container duration covers its longest stream, so trust it only for video alone.
+    if container.duration and len(container.streams)==1:return Fraction(container.duration,1000000)
+    return None
 
 
 def _decode_pts(source,output,stop):

@@ -82,6 +82,7 @@ class SQLiteStore:
             """CREATE TABLE IF NOT EXISTS heads (
               kind TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, seq INTEGER NOT NULL,
               PRIMARY KEY(kind,field,value), FOREIGN KEY(seq) REFERENCES records(seq))""",
+            "CREATE INDEX IF NOT EXISTS heads_seq ON heads(seq)",  # foreign-key checks while deleting
             """CREATE TABLE IF NOT EXISTS order_heads (
               id TEXT PRIMARY KEY, revision INTEGER NOT NULL, timestamp TEXT NOT NULL,
               camera_id TEXT NOT NULL, zone_id TEXT NOT NULL, product_class TEXT NOT NULL,

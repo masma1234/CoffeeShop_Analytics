@@ -28,6 +28,9 @@ class Pipeline:
     def __init__(self, config: Config, store: SQLiteStore, camera_id: str, run_id: str,
                  start: str, source_identity: str, model_metadata: dict):
         self.config, self.store = config, store
+        purged = store.purged_before()
+        if purged and utc(start).date().isoformat() < purged:
+            raise ValueError(f"Per-frame records before {purged} were purged; new footage from those days is refused")
         self.camera_id, self.run_id = camera_id, run_id
         self.start = utc(start)
         self.camera = config.camera(camera_id)
@@ -40,6 +43,7 @@ class Pipeline:
         self.motion_unknown_since: float | None = None
         self.last_tables: dict = {}
         self.motion_latched = False
+        self.motion_check: str | None = None
         self.failed = False
         self._pending_evidence: Path | None = None
         self.latencies: deque = deque(maxlen=10000)
@@ -87,6 +91,8 @@ class Pipeline:
                   "reliable_frames": self.reliable_frames,"unreliable_frames":self.frames-self.reliable_frames,
                   "last_reliable_capture":self.last_reliable_capture,
                   "traffic_calibrated":bool(self.camera.get("crossing_lines")),
+                  # "unverifiable": the view has too little texture to tell whether the camera moved.
+                  "camera_motion_check": self.motion_check,
                   "runtime": {"fps": self.frames/max(0.001, time.perf_counter()-self.started),
                               "average_latency_ms": float(np.mean(self.latencies)) if self.latencies else None,
                               "p95_latency_ms": float(np.percentile(self.latencies, 95)) if self.latencies else None,
@@ -167,6 +173,7 @@ class Pipeline:
             person_boxes += [t.detection.bbox for t in self.tracker.tracks
                        if self.config.catalog[t.detection.class_id]["kind"] == "person"]
             camera_motion = self.motion.check(image, person_boxes)
+            self.motion_check = camera_motion
             if camera_motion == "moved":
                 self.motion_latched = True
                 self.tracker.reset()

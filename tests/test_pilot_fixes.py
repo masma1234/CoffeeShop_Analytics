@@ -1,5 +1,6 @@
 """Edges of the section 3 fixes that the acceptance tests do not reach. Synthetic only."""
 import copy
+import importlib.util
 import json
 from pathlib import Path
 import queue
@@ -128,6 +129,7 @@ class Defaults(unittest.TestCase):
         self.assertNotIn("possible_unpaid_exit", self.exit_events())
         self.assertIn("possible_unpaid_exit", self.exit_events(possible_unpaid_exit=True))
 
+    @unittest.skipUnless(importlib.util.find_spec("av"), "Optional PyAV video environment required")
     def test_prepared_config_states_which_thresholds_it_uses(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

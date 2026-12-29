@@ -137,7 +137,9 @@ def curves(parts: list[dict], classes: dict[int, str], points: int = 200) -> dic
     return result
 
 
-def pooled(sessions: list[dict], classes: dict[int, str]) -> dict:
+def pooled(sessions: list[dict], classes: dict[int, str], kinds: list | None = None,
+           ranked: bool | None = None) -> dict:
+    """kinds and ranked are fixed for the whole set, so resamples stay comparable."""
     tracking = {name: combine([s["tracking"][name] for s in sessions])
                 for name in classes.values() if all(name in s["tracking"] for s in sessions)}
     events: dict = {}
@@ -146,7 +148,8 @@ def pooled(sessions: list[dict], classes: dict[int, str]) -> dict:
     if labelled:
         hours = (sum(s["events"]["exposure"] for s in labelled) / 3600
                  if all(s["events"]["exposure"] for s in labelled) else None)
-        kinds = sorted({k for s in labelled for k in s["events"]["kinds"]})
+        if kinds is None:
+            kinds = _event_kinds(labelled)
         for kind in ["all", *kinds]:
             rows = [s["events"]["kinds"].get(kind, Counter()) if kind != "all" else
                     sum(s["events"]["kinds"].values(), Counter()) for s in labelled]
@@ -162,12 +165,26 @@ def pooled(sessions: list[dict], classes: dict[int, str]) -> dict:
     cover: Counter[str] = Counter()
     for s in sessions:
         cover.update(s["coverage"])
-    return {"detection": detection_summary([s["detection"] for s in sessions], classes),
+    detection = detection_summary([s["detection"] for s in sessions], classes)
+    if not (_ranked_scores(sessions) if ranked is None else ranked):
+        # Thresholded tracker output is not a ranking of proposals.
+        detection["mAP50"] = detection["mAP50_95"] = None
+        for item in detection["per_class"].values():
+            item["AP50"] = item["AP50_95"] = None
+    return {"detection": detection,
             "tracking": {"per_class": tracking}, "events": events, "counts": counts,
             "coverage": {"coverage": _ratio(cover["scored_seconds"], cover["duration_seconds"]),
                          "scored_seconds": cover["scored_seconds"], "duration_seconds": cover["duration_seconds"],
                          "unknown_frame_rate": _ratio(cover["unreliable_frames"], cover["flagged_frames"]),
                          "unknown_table_rate": _ratio(cover["unknown_tables"], cover["table_frames"])}}
+
+
+def _event_kinds(sessions: list[dict]) -> list:
+    return sorted({k for s in sessions if s["events"] is not None for k in s["events"]["kinds"]})
+
+
+def _ranked_scores(sessions: list[dict]) -> bool:
+    return all(s["proposals_supplied"] for s in sessions)
 
 
 def _leaves(value: dict, prefix: str = ""):
@@ -186,7 +203,7 @@ def bootstrap(sessions: list[dict], classes: dict[int, str], iterations: int, se
     samples: defaultdict[str, list] = defaultdict(list)
     for _ in range(iterations):
         chosen = [sessions[i] for i in rng.integers(0, len(sessions), len(sessions))]
-        for name, value in _leaves(pooled(chosen, classes)):
+        for name, value in _leaves(pooled(chosen, classes, _event_kinds(sessions), _ranked_scores(sessions))):
             samples[name].append(value)
     return {name: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))] for name, v in samples.items()}
 
@@ -227,7 +244,8 @@ def _session(entry: dict, root: Path, classes: dict[int, str], thresholds: dict[
                                                   for kind, v in result["per_class"].items()}}
     flagged = [f["reliable"] for f in predictions["frames"] if "reliable" in f]
     tables = [t["status"] for f in predictions["frames"] for t in f.get("tables", [])]
-    coverage = {"scored_seconds": exposure or 0, "duration_seconds": duration or 0, "flagged_frames": len(flagged),
+    # Without reviewed events there is no scored interval to compare with the duration.
+    coverage = {"scored_seconds": (exposure or 0) if events else 0, "duration_seconds": (duration or 0) if events else 0, "flagged_frames": len(flagged),
                 "unreliable_frames": flagged.count(False), "table_frames": len(tables),
                 "unknown_tables": tables.count("unknown")}
     return {"session_id": entry["session_id"], "detection": stats, "tracking": tracking, "events": events,
@@ -306,7 +324,7 @@ def evaluate_sessions(config: Config, manifest_path: str | Path, output: str | P
         "thresholds": {classes[c]: t for c, t in thresholds.items()},
         "provenance": sorted({s["provenance"].get("kind", "unspecified_not_promotable") for s in sessions}),
         "pooled": pooled(sessions, classes),
-        "precision_recall_curves": curves([s["detection"] for s in sessions], classes),
+        "precision_recall_curves": curves([s["detection"] for s in sessions], classes) if _ranked_scores(sessions) else {},
         "sessions": [{"session_id": s["session_id"], "proposals_supplied": s["proposals_supplied"],
                       **pooled([s], classes)} for s in sessions],
         "confidence_intervals": bootstrap(sessions, classes, iterations, seed),

@@ -58,7 +58,9 @@ def replay(config: Config, store: SQLiteStore, detector: Detector, source: str |
                             if live:
                                 # The decoder reports the machine's monotonic clock in live mode.
                                 if pipeline is None:
+                                    component = "pipeline"  # a refused run ID is not a lost camera
                                     origin, pipeline = offset, begin(now())
+                                    component = "camera"
                                     heartbeat = time.monotonic()
                                 offset -= origin
                                 index += next_index
