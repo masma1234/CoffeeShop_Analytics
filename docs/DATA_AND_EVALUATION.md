@@ -134,7 +134,9 @@ The manifest names one entry per recording session. Paths are relative to it.
 and optionally `events` with `duration_seconds`. `predictions` and `detections` are
 the files of the same names written by `annotate-video`. `detections` (raw proposals)
 is optional but without it "rejected by threshold" cannot be told from "never
-proposed". `video` is optional and adds crops to the error gallery. Thresholds come
+proposed", and AP and precision-recall curves are reported as null because
+thresholded output is not a ranking. Coverage counts only sessions with reviewed
+events. `video` is optional and adds crops to the error gallery. Thresholds come
 from the configuration unless the manifest gives `thresholds`.
 
 The output directory holds `report.json` (per-class precision, recall, AP50,

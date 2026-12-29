@@ -104,4 +104,35 @@ decimals on three recorded cases (`tests/data/tracking_reference.json`).
 generated images at 640 px, batch 2, frozen backbone, then resumed for a second.
 Peak allocated GPU memory 674 MiB. This shows the path runs; its scores mean
 nothing. On CPU, a resumed run reproduces an uninterrupted one exactly. CUDA
-training is not bit-for-bit deterministic.
+training is not bit-for-bit deterministic. The script refuses to run when the
+benchmark manifest is missing, unless `--allow-unchecked-benchmark` is given.
+
+## Tracking under missed detections (synthetic)
+
+`scripts/simulate_misses.py --trials 100 --seed 42`, 10 fps, exact boxes, no false
+positives, **one object per scene**. "Bursty" misses come in runs of 4 frames on
+average. Before is commit `3f31343`; final is this branch.
+
+| Misses | Detector recall | Entry recall before | after | Cup transfer before | after |
+|---|---:|---:|---:|---:|---:|
+| independent | 1.00 | 1.00 | 1.00 | 0.00 | 1.00 |
+| independent | 0.90 | 0.29 | 1.00 | 0.00 | 1.00 |
+| independent | 0.76 | 0.06 | 1.00 | 0.00 | 0.91 |
+| independent | 0.60 | 0.01 | 1.00 | 0.00 | 0.32 |
+| independent | 0.42 | 0.00 | 0.98 | 0.00 | 0.00 |
+| bursty | 1.00 | 1.00 | 1.00 | 0.00 | 1.00 |
+| bursty | 0.90 | 0.67 | 0.95 | 0.00 | 0.91 |
+| bursty | 0.76 | 0.30 | 0.86 | 0.00 | 0.80 |
+| bursty | 0.60 | 0.09 | 0.80 | 0.00 | 0.58 |
+| bursty | 0.42 | 0.00 | 0.77 | 0.00 | 0.18 |
+
+No false exits in any row. At the measured public-photo cup recall of 0.42, expect
+few transfers to be recorded at all.
+
+An intermediate version widened the matching gate with the time a track had been
+unseen. It scored higher on bursty cup transfer (0.96 against 0.80 at recall
+0.76) and was rejected: it gave a vanished object's identity to a different object
+appearing elsewhere, which records an event that did not happen. Of 46 transfers
+it recovered that the final gate loses (recalls 0.76 and 0.60), 45 had three or
+more consecutive misses while the cup moved. These scenes hold one object, so they
+show the cost of a tight gate and not the false handoffs of a wide one.

@@ -19,6 +19,32 @@ calibrated counter tiles, at the price of one extra inference pass each. Its old
 does not validate a new dependency stack or real cafe accuracy. Other detector
 versions require separate compatibility checks before changing configuration.
 
+Settings that change behavior, all optional:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `tracker.low_score_association` | `true` | Weak proposals may extend a confirmed track, never start one |
+| `tracker.low_score_floor` | `0.1` | Lowest score that second pass uses |
+| `tracker.max_speed_widths_per_second` | `0.5` | Fastest motion the matching gate allows, in frame widths per second |
+| `rules.possible_unpaid_exit` | `false` | Review candidate only; never a finding of theft |
+| camera `crops` | none | Extra `[x1, y1, x2, y2]` regions inferred at full detail |
+| `pos.terminals` | none | Maps `terminal_id` to `{camera_id, zone_id}` when the export has neither |
+| `pos.unmapped_sku` | `reject` | `quarantine` sets the row aside and imports the rest |
+
+A person proposal scored between half of `rules.low_confidence` and its class
+threshold marks the table zones it stands in as unknown. It does not affect
+crossing counts or other zones.
+
+The tracker was exercised on synthetic scenes at 5 and 10 processed frames per
+second. Below 5 is untested, so keep `sample_every` high enough to stay at 5 or
+above. The gate covers one frame interval: an object that starts moving while the
+detector misses it for several frames gets a new track ID, so the event is lost
+rather than guessed. Two objects of one class within the gate (about 100 pixels
+plus their size) can still swap identities.
+
+Crops are merged pairwise, so the cost grows with the square of the box count:
+tens of milliseconds for a few hundred proposals in the worst measured case.
+
 To enable directional crossings, add `crossing_lines` inside the relevant camera:
 
 ```json
@@ -116,6 +142,10 @@ an error for the operator or a service manager to restart. Each interruption is 
 `capture_gaps` record, health shows `reconnecting`, status shows unknown tables and
 the first frame afterwards is unreliable. This has only been tested with a fake
 camera. A camera that moved during an outage latches the motion check.
+
+Use a new `--run-id` for every start; reusing one fails at once. Health records
+carry `camera_motion_check`: `unverifiable` means the view has too little texture
+to tell whether the camera moved, so check the zone alignment yourself.
 
 ## Monitoring and response
 

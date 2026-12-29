@@ -52,7 +52,10 @@ CSV headers or JSON list entries:
 ```
 
 `revision` defaults to 1. `channel` and `terminal_id` are optional. All other fields
-shown are required. Positive integer quantities only. Allowed states: paid, pending,
+shown are required, except that `camera_id` and `zone_id` may both be absent when
+`pos.terminals` maps the `terminal_id`. With `pos.unmapped_sku: "quarantine"` a row
+with an unknown SKU goes to `pos_quarantine` and `import-pos` reports it as
+`quarantined_lines`. Positive integer quantities only. Allowed states: paid, pending,
 cancelled, refunded. SKU must map to a configured class. Repeated identical imports
 are no-ops; same line/revision with different content fails atomically. Increase
 revision to change payment state; order timestamp/SKU/quantity/camera/zone remain
@@ -139,7 +142,8 @@ Nothing is deleted automatically and no retention period is set.
 `observations` and `occupancy` records captured before that UTC day. It copies the
 database first, keeps events, POS data and daily aggregates, and appends a `purges`
 audit record. Afterwards, occupancy figures for purged days come from the stored
-daily aggregate; business reports mark purged days; and the purged runs can only be
+daily aggregate; business reports mark purged days; new footage dated before the
+purge limit is refused; and the purged runs can only be
 exported from the backup. Distributed coordination is not implemented.
 Use local disk, one connection per thread/worker and separate camera IDs. Do not
 place the database on a network filesystem.
