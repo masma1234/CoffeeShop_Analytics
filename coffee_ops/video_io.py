@@ -49,12 +49,17 @@ def decode_frames(container,stream,skip_corrupt=False):
                 bad_tail=False
                 # A variable-rate recording may hold its last frame for seconds; the packet says how long.
                 if packet.pts is not None and packet.duration:end=max(end,(packet.pts+packet.duration)*packet.time_base)
-                if skipping and packet.is_keyframe:skipping=False
-        if not broken and not (skipping and packet.size):
+                if skipping and packet.is_keyframe:
+                    stream.codec_context.flush_buffers()  # drop whatever the skipped packets left behind
+                    skipping=False
+        if not broken:
+            # Skipped packets are still decoded: a tail that stays damaged must not pass as a gap.
             try:frames=packet.decode()
             except av.error.InvalidDataError:
                 if not skip_corrupt:raise
                 broken=True
+            else:
+                if skipping:frames=[]
         if broken and not skipping:
             # Frames already inside the decoder came from intact packets: keep them, then start clean.
             # Anything shown at or after the damaged picture belongs to the gap.
@@ -65,7 +70,7 @@ def decode_frames(container,stream,skip_corrupt=False):
         for frame in [*frames,None] if broken else frames:
             if frame is None or skip_corrupt and frame.is_corrupt:
                 gap,skipping,bad_tail="damaged video skipped up to the next keyframe",True,True
-                continue
+                break  # nothing decoded after a damaged picture is kept
             position=source_position(frame,previous)
             if first is None:
                 # Damage before the first good frame must not move the clock's origin.

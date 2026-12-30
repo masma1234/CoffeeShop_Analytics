@@ -35,6 +35,8 @@ class DamagedRecordings(unittest.TestCase):
         for name in ("clip.mp4", "clip.ts", "clip.mkv"):
             subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
                             "testsrc2=size=320x240:rate=25:duration=8", "-c:v", "libx264", "-g", "25", "-bf", "2",
+                            # A fixed picture order, so packet numbers mean the same frames on every FFmpeg.
+                            "-sc_threshold", "0", "-b_strategy", "0",
                             "-movflags", "+faststart", str(cls.root / name)], check=True)
 
     @classmethod
@@ -53,7 +55,8 @@ class DamagedRecordings(unittest.TestCase):
             if name.endswith(".ts"):  # leave the first transport packet's header so the stream still opens
                 position += 188 * 2
             data[position:position + size] = b"\0" * len(data[position:position + size])
-        target = self.root / f"damaged-{'-'.join(map(str, packets))}-{int(keep * 100)}-{name}"
+        label = f"{packets[0]}-{packets[-1]}-{len(packets)}" if packets else "none"
+        target = self.root / f"damaged-{label}-{int(keep * 100)}-{name}"
         target.write_bytes(data[:int(len(data) * keep)])
         return str(target)
 
@@ -96,7 +99,7 @@ class DamagedRecordings(unittest.TestCase):
 
     def test_each_damaged_place_is_its_own_gap(self):
         self.expect(self.read(self.damaged("clip.mp4", 60, 130), skip=True),
-                    [*range(60, 75), *range(130, 150)], [3.0, 6.0])
+                    [*range(60, 75), *range(129, 150)], [3.0, 6.0])  # packet 130 shows at frame 129
 
     def test_damage_at_the_start_keeps_the_original_timestamps(self):
         self.expect(self.read(self.damaged("clip.mp4", 0), skip=True), range(25), [1.0])
@@ -107,7 +110,10 @@ class DamagedRecordings(unittest.TestCase):
     def test_a_cut_off_file_still_fails_with_the_flag(self):
         cases = {"cut mp4": self.damaged("clip.mp4", keep=.6), "cut mkv": self.damaged("clip.mkv", keep=.6),
                  "cut ts": self.damaged("clip.ts", keep=.5), "damaged and cut": self.damaged("clip.mp4", 60, keep=.6),
-                 "bad last packet": self.damaged("clip.mp4", 199)}
+                 "bad last packet": self.damaged("clip.mp4", 199),
+                 # What a preallocated recording can look like after a power cut.
+                 "zero-filled last packets": self.damaged("clip.mp4", *range(190, 200)),
+                 "zero-filled tail": self.damaged("clip.mp4", *range(120, 200))}
         for label, path in cases.items():
             with self.subTest(label), self.assertRaises((OSError, ValueError)):
                 self.read(path, skip=True)
