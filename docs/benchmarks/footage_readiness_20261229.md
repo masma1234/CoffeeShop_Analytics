@@ -150,8 +150,9 @@ reached, each with its thresholds above.
 
 The laptop had 0.55 to 2.0 GB of RAM free and 16 to 40 % CPU before each run, and
 two runs of 512 differ by 11 % in rate. A first round offered 60 fps and measured
-about half these rates, because decoding the offered frames competed with the
-pipeline; it is not used. In detector time 640 costs about 10 to 15 ms more than
+about half these rates. The extra decoding and a busier machine were not
+separated, so it is not used. Load also varied between these runs, so compare the
+setups only approximately: in detector time 640 costs about 8 to 15 ms more than
 512, and a crop nearly doubles it. In this proxy 640 has the higher cup F1 and is
 faster than the crop. A real counter crop must be drawn and measured on the cafe
 camera.

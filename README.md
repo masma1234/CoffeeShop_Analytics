@@ -12,12 +12,12 @@ been validated. No weights, footage or operational database are bundled in Git.
 The source is public at [CoffeeShop_Analytics](https://github.com/masma1234/CoffeeShop_Analytics).
 Public source availability does not establish production readiness.
 
-**Status, 29 December 2026.** The `fix/footage-ready-20261229` branch is engineering
-work for the arrival of real footage. It is pushed, not merged. On its commit
-`ee53a33` the four Windows/Linux test jobs passed, and the image job failed on 13
-HIGH matches in the locks and base image and on the missing root LICENSE, which
-only the owner can choose. The 13 have since been patched. No cafe accuracy has
-been measured.
+**Status, 30 December 2026.** The `fix/footage-ready-20261229` branch is engineering
+work for the arrival of real footage. It is pushed, not merged. In
+[run 52644795341](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52644795341) on `8273e42` the four
+Windows/Linux test jobs passed, the image scan found no HIGH or CRITICAL match, and
+the image job failed only for the missing root LICENSE, which only the owner can
+choose. No cafe accuracy has been measured.
 See [the status page](IMPLEMENTATION_STATUS.md) and
 [the handoff](docs/PROJECT_HANDOFF.md).
 

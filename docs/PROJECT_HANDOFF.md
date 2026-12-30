@@ -128,7 +128,9 @@ The recommended Linux CPU build is **`Dockerfile.permissive`**, target
 Hugging Face Hub 2.4.0, Torch 2.13.0+cpu and Torchvision 0.28.0+cpu, without
 Ultralytics or THOP. The dated local image scan found zero vulnerabilities and
 generated a 94-component SBOM. Scanner/database timestamps and the exact image
-digest are in the verification report. This is point-in-time evidence.
+digest are in the verification report. This is point-in-time evidence. Since 29
+December the pin is Transformers 5.25.0 in a 48-distribution lock; see the
+section at the top.
 
 The original `Dockerfile` is a legacy YOLO compatibility image with the original
 62 HIGH/CRITICAL Debian matches. Do not describe its packages as fixed because
