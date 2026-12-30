@@ -26,7 +26,7 @@ jobs:
         run: |
           curl -fsSL https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip -o "$RUNNER_TEMP/ffmpeg.zip"
           echo "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd *$RUNNER_TEMP/ffmpeg.zip" | sha256sum -c
-          unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
+          python -m zipfile -e "$RUNNER_TEMP/ffmpeg.zip" "$RUNNER_TEMP/ffmpeg"  # this Git Bash has no unzip
           cygpath -w "$RUNNER_TEMP/ffmpeg/ffmpeg-9.1-essentials_build/bin" >> "$GITHUB_PATH"
       - run: python scripts/setup_environment.py --directory .venv-ci --dev ${{ matrix.profile == 'video' && '--video' || '' }}
       - run: ${{ runner.os == 'Windows' && '.venv-ci/Scripts/python.exe' || '.venv-ci/bin/python' }} scripts/check_quality.py --output var/quality
