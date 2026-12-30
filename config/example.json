@@ -29,7 +29,7 @@
       "width": 320,
       "height": 240,
       "sample_every": 1,
-      "motion_threshold": 0.05,
+      "motion_threshold": 0.02,
       "thresholds": {},
       "zones": [
         {
