@@ -105,6 +105,8 @@ class Pipeline:
                               "resource_scope": "orchestrator process; detector/decoder child resources excluded"}}
         if self.live:
             record.update(live_mode="unvalidated", capture_gaps=self.capture_gaps)
+        elif self.capture_gaps:
+            record["capture_gaps"] = self.capture_gaps
         if component:
             record[component] = "error"
         self.store.append("health", key(record), timestamp, record)
@@ -123,13 +125,14 @@ class Pipeline:
         return record
 
     def record_gap(self, offset: float, reason: str) -> None:
-        """Make an interruption of live capture visible; the next frame is treated as unreliable."""
-        if self.previous_ts is None:
-            return
+        """Make an interruption of capture visible; the next frame is treated as unreliable."""
+        if self.previous_ts is None and self.live:
+            return  # nothing was captured before it
         resumed = stamp(self.start+timedelta(seconds=offset))
+        since = self.start.timestamp() if self.previous_ts is None else self.previous_ts
         item = {"camera_id": self.camera_id, "run_id": self.run_id, "timestamp": resumed,
-                "from": stamp(datetime.fromtimestamp(self.previous_ts, timezone.utc)),
-                "seconds": utc(resumed).timestamp()-self.previous_ts, "reason": reason}
+                "from": stamp(datetime.fromtimestamp(since, timezone.utc)),
+                "seconds": utc(resumed).timestamp()-since, "reason": reason}
         self.store.append("capture_gaps", key(self.run_id, self.camera_id, resumed), resumed, item)
         self.capture_gaps += 1
         self.force_unreliable = True

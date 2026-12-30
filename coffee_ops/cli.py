@@ -45,6 +45,8 @@ def parser() -> argparse.ArgumentParser:
     replay.add_argument("--live", action="store_true", help="Camera or stream input; not validated on a real camera")
     replay.add_argument("--reconnect-attempts", type=int, default=10, help="Consecutive live reconnect attempts before stopping")
     replay.add_argument("--max-frames", type=int)
+    replay.add_argument("--skip-corrupt", action="store_true",
+                        help="Recordings only: skip damaged video and record each gap instead of refusing the file")
     sub.add_parser("validate-config")
     sub.add_parser("doctor")
     size = sub.add_parser("check-camera", help="Expected detector-input pixels per cup; warns when too small")
@@ -67,6 +69,8 @@ def parser() -> argparse.ArgumentParser:
     video.add_argument("--run-id", required=True)
     video.add_argument("--start", required=True)
     video.add_argument("--sample-every", type=int)
+    video.add_argument("--skip-corrupt", action="store_true",
+                       help="Skip damaged video and record each gap instead of refusing the file")
     video.add_argument("--max-frames", type=int)
     video.add_argument("--fixture-detections", help="Explicit synthetic test adapter; never a model fallback")
     video.add_argument("--event-labels")
@@ -193,7 +197,8 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         return review_video(config,args.source,args.directory,args.camera,args.run_id,args.start,
             database=args.db,sample_every=args.sample_every,max_frames=args.max_frames,
             fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every,
-            max_export_frames=args.max_export_frames,max_journal_frames=args.max_journal_frames)
+            max_export_frames=args.max_export_frames,max_journal_frames=args.max_journal_frames,
+            skip_corrupt=args.skip_corrupt)
     if cmd == "evaluate-video-frames":
         from .review_labels import evaluate_review_frames
         return evaluate_review_frames(args.review_directory,args.labels_dir,args.classes,args.labels_reviewed)
@@ -223,6 +228,8 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         from .detector import FixtureDetector, YOLODetector
         from .runtime import replay
         config.camera(args.camera)
+        if args.live and args.skip_corrupt:
+            raise ValueError("--skip-corrupt applies to recordings only")
         if args.live and args.start:
             raise ValueError("Live mode takes time from the clock; omit --start")
         if not args.live and not args.start:

@@ -24,26 +24,57 @@ def _put(output,item,stop):
         except queue.Full:continue
 
 
-def decode_frames(container,stream):
-    """Yield (index, frame, seconds since first frame) from real PTS; fail on a cut-off file.
+def decode_frames(container,stream,skip_corrupt=False):
+    """Yield (index, frame, seconds since first frame, gap) from real PTS; fail on a cut-off file.
 
     Truncation is judged by demuxed packets: an edit list (stream-copied trim)
     legitimately yields fewer frames than the file stores.
+
+    With skip_corrupt, a packet or frame the decoder reports as damaged starts a gap that
+    lasts to the next keyframe; `gap` is the reason on the first frame after it. A gap with
+    no frame after it ends the stream as (None, None, seconds, reason). Damage that runs to
+    the last packet is still a cut-off file. Damage the decoder does not report is invisible.
     """
+    import av
     previous,first,index,packets,interval,end=None,None,0,0,Fraction(0),Fraction(0)
+    gap,skipping,bad_tail=None,False,False
     for packet in container.demux(stream):
+        frames,broken=[],False
         if packet.size:
-            if packet.is_corrupt:raise OSError("Truncated or corrupt video packet")
             packets+=1
-            # A variable-rate recording may hold its last frame for seconds; the packet says how long.
-            if packet.pts is not None and packet.duration:end=max(end,(packet.pts+packet.duration)*packet.time_base)
-        for frame in packet.decode():
+            if packet.is_corrupt:
+                if not skip_corrupt:raise OSError("Truncated or corrupt video packet")
+                broken=True
+            else:
+                bad_tail=False
+                # A variable-rate recording may hold its last frame for seconds; the packet says how long.
+                if packet.pts is not None and packet.duration:end=max(end,(packet.pts+packet.duration)*packet.time_base)
+                if skipping and packet.is_keyframe:skipping=False
+        if not broken and not (skipping and packet.size):
+            try:frames=packet.decode()
+            except av.error.InvalidDataError:
+                if not skip_corrupt:raise
+                broken=True
+        if broken and not skipping:
+            # Frames already inside the decoder came from intact packets: keep them, then start clean.
+            # Anything shown at or after the damaged picture belongs to the gap.
+            try:frames=[f for f in stream.codec_context.decode(None)
+                        if packet.pts is None or f.pts is None or f.pts<packet.pts]
+            except av.error.InvalidDataError:pass
+            stream.codec_context.flush_buffers()
+        for frame in [*frames,None] if broken else frames:
+            if frame is None or skip_corrupt and frame.is_corrupt:
+                gap,skipping,bad_tail="damaged video skipped up to the next keyframe",True,True
+                continue
             position=source_position(frame,previous)
-            if first is None:first=position
-            else:interval=position-previous
+            if first is None:
+                # Damage before the first good frame must not move the clock's origin.
+                first=stream.start_time*stream.time_base if gap and stream.start_time is not None else position
+            elif not gap:interval=position-previous
             previous=position
-            yield index,frame,position-first
-            index+=1
+            yield index,frame,position-first,gap
+            index,gap=index+1,None
+    if bad_tail:raise OSError("Truncated or corrupt video: the damage runs to the end of the file")
     if stream.frames>0:
         if packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
     else:
@@ -52,6 +83,7 @@ def decode_frames(container,stream):
         reached=None if previous is None else max(previous+interval,end)
         if declared is not None and reached is not None and reached<declared-max(Fraction(1,2),5*interval):
             raise OSError("Truncated video: ends before its declared duration")
+    if gap and first is not None and previous is not None:yield None,None,max(previous+interval,end)-first,gap
 
 
 def _declared_end(container,stream):
@@ -69,7 +101,7 @@ def _declared_end(container,stream):
     return None
 
 
-def _decode_pts(source,output,stop):
+def _decode_pts(source,output,stop,skip_corrupt=False):
     try:
         import av
         with av.open(source,timeout=15) as container:
@@ -79,8 +111,10 @@ def _decode_pts(source,output,stop):
                 "rate":str(stream.average_rate or Fraction(25)),"time_base":str(stream.time_base),
                 "declared_frames":stream.frames,"declared_duration_seconds":float(stream.duration*stream.time_base) if stream.duration is not None else None}),stop)
             count=0
-            for index,frame,offset in decode_frames(container,stream):
+            for index,frame,offset,gap in decode_frames(container,stream,skip_corrupt):
                 if stop.is_set():return
+                if gap:_put(output,("gap",(offset,gap)),stop)
+                if frame is None:continue
                 count+=1
                 _put(output,("frame",(index,frame.pts,str(frame.time_base),offset,frame.to_ndarray(format="bgr24"))),stop)
             _put(output,("eof",count),stop)
@@ -119,11 +153,12 @@ def _close_process(process,queues,stop):
 
 
 class PTSVideoInput:
-    def __init__(self,source,timeout=15):
+    def __init__(self,source,timeout=15,skip_corrupt=False):
         if not Path(source).is_file():raise FileNotFoundError(source)
         ctx=mp.get_context("spawn");self.queue=ctx.Queue(maxsize=2);self.stop=ctx.Event()
         self.timeout=timeout;self.metadata={};self.closed=False
-        self.process=ctx.Process(target=_decode_pts,args=(str(source),self.queue,self.stop),daemon=True)
+        self.gaps=[]  # (seconds, reason) received and not yet taken by the consumer
+        self.process=ctx.Process(target=_decode_pts,args=(str(source),self.queue,self.stop,skip_corrupt),daemon=True)
         self.process.start()
 
     def __iter__(self):
@@ -132,6 +167,7 @@ class PTSVideoInput:
             except queue.Empty as exc:raise TimeoutError("PTS decoder read deadline exceeded") from exc
             if kind=="error":raise OSError(data)
             if kind=="metadata":self.metadata=data
+            elif kind=="gap":self.gaps.append(data)
             elif kind=="frame":yield data
             elif kind=="eof":
                 if not data:raise ValueError("Input contains no decoded frames")

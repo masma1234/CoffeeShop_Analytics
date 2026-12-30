@@ -209,7 +209,8 @@ Original presentation timestamps are retained in `frames.jsonl`. Output MP4 timi
 uses a 1/60000-second time base, with measured rounding error recorded. Odd dimensions
 are padded on the right/bottom. Audio is omitted; source video bytes are unchanged.
 The final-frame duration may use declared stream duration or a nominal-rate estimate
-when a run is truncated. Missing/nonmonotonic PTS and corrupt input fail explicitly.
+when a run is truncated. Missing/nonmonotonic PTS and corrupt input fail explicitly (see
+Damaged recordings for the one opt-in exception).
 
 Decode and encode workers have two-frame queues and deadlines; inference retains
 the existing process/transfer deadlines. Frame/error exports stream to disk, active
@@ -250,3 +251,17 @@ Regression coverage is in `test_product_evidence.py`, `test_video_review.py` and
 check is `scripts/verify_video_prototype.py`. `requirements-video.txt` keeps optional
 dependencies separate. No new shop training, model promotion, remote deployment or
 Git push was performed.
+
+## Damaged recordings
+
+A recording with damaged video is refused. `--skip-corrupt` (on `replay` and
+`annotate-video`, recordings only, needs PyAV) instead drops everything from the
+damaged picture to the next keyframe, stores a `capture_gaps` record for each such
+place and treats the first frame after it as unreliable. A file that is cut off, or
+damaged through its last packet, still fails.
+
+Only damage that FFmpeg reports can be handled, with or without the flag. In a test
+with overwritten bytes, a Matroska file lost 15 to 25 frames without any error, and
+both modes accepted it. An MPEG-TS file cut off early has no declared length, so the
+default accepts it; with the flag, it fails when the decoder marks the last picture
+as damaged, which it may not do if the cut falls between packets.

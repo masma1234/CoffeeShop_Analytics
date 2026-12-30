@@ -18,7 +18,7 @@ def _put_waiting(output: Any, item: tuple, stop: Any) -> None:
             continue  # Lossless replay backpressure.
 
 
-def _decode_recorded(source: str, output: Any, stop: Any) -> None:
+def _decode_recorded(source: str, output: Any, stop: Any, skip_corrupt: bool = False) -> None:
     """Recorded files with PyAV: real presentation timestamps, so variable frame rate is kept."""
     try:
         import av
@@ -29,9 +29,13 @@ def _decode_recorded(source: str, output: Any, stop: Any) -> None:
             stream = container.streams.video[0]
             _put_waiting(output, ("metadata", {"fps": float(stream.average_rate or 0), "total_frames": stream.frames}), stop)
             count = 0
-            for index, frame, offset in decode_frames(container, stream):
+            for index, frame, offset, gap in decode_frames(container, stream, skip_corrupt):
                 if stop.is_set():
                     return
+                if gap:
+                    _put_waiting(output, ("gap", (float(offset), gap)), stop)
+                if frame is None:
+                    continue
                 count += 1
                 _put_waiting(output, ("frame", (index, float(offset), frame.to_ndarray(format="bgr24"))), stop)
             _put_waiting(output, ("eof", count), stop)
@@ -39,11 +43,11 @@ def _decode_recorded(source: str, output: Any, stop: Any) -> None:
         _put_waiting(output, ("error", f"{type(exc).__name__}: {exc}"), stop)
 
 
-def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any) -> None:
+def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any, skip_corrupt: bool = False) -> None:
     # Without PyAV (CPU-only profile) recorded files fall back to OpenCV, which
     # assumes a constant frame rate and rejects stream-copied trims.
     if not live and importlib.util.find_spec("av") is not None:
-        _decode_recorded(str(source), output, stop)
+        _decode_recorded(str(source), output, stop, skip_corrupt)
         return
     import cv2
     capture = cv2.VideoCapture(source)
@@ -96,15 +100,18 @@ def _decode(source: str | int, live: bool, output: Any, stop: Any, dropped: Any)
 
 
 class VideoInput:
-    def __init__(self, source: str | int, live: bool = False, timeout: float = 15):
+    def __init__(self, source: str | int, live: bool = False, timeout: float = 15, skip_corrupt: bool = False):
+        if skip_corrupt and (live or importlib.util.find_spec("av") is None):
+            raise ValueError("Skipping damaged packets needs a recorded file and PyAV")
         ctx = mp.get_context("spawn")
         self.queue = ctx.Queue(maxsize=2)
         self.stop = ctx.Event()
         self.dropped = ctx.Value("i", 0)
         self.timeout, self.live = timeout, live
-        self.process = ctx.Process(target=_decode, args=(source, live, self.queue, self.stop, self.dropped), daemon=True)
+        self.process = ctx.Process(target=_decode, args=(source, live, self.queue, self.stop, self.dropped, skip_corrupt), daemon=True)
         self.process.start()
         self.metadata: dict = {}
+        self.gaps: list[tuple[float, str]] = []  # received and not yet taken by the consumer
 
     def __iter__(self) -> Iterator[tuple]:
         while True:
@@ -120,6 +127,9 @@ class VideoInput:
                 return
             if kind == "metadata":
                 self.metadata = data
+                continue
+            if kind == "gap":
+                self.gaps.append(data)
                 continue
             yield data
 

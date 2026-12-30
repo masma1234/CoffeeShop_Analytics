@@ -17,11 +17,13 @@ from .video_input import VideoInput
 
 def replay(config: Config, store: SQLiteStore, detector: Detector, source: str | int,
            camera_id: str, run_id: str, start: str | None, model_metadata: dict,
-           live: bool = False, max_frames: int | None = None, reconnect_attempts: int = 10) -> dict:
+           live: bool = False, max_frames: int | None = None, reconnect_attempts: int = 10,
+           skip_corrupt: bool = False) -> dict:
     """Replay is lossless at the sampling interval; live input drops stale frames.
 
     Live capture ignores `start`: time comes from the clock at the first frame. A lost
     camera is reopened up to `reconnect_attempts` times in a row and the gap is recorded.
+    A damaged recording is refused unless `skip_corrupt`, which records each gap.
     Live mode has not been validated on a real camera.
     """
     reader = None
@@ -51,7 +53,8 @@ def replay(config: Config, store: SQLiteStore, detector: Detector, source: str |
                 while True:
                     try:
                         component = "camera"
-                        reader = VideoInput(source, live=live)
+                        reader = (VideoInput(source, live=live, skip_corrupt=True) if skip_corrupt
+                                  else VideoInput(source, live=live))
                         for index, offset, image in reader:
                             component = "camera"
                             store.renew_lease(camera_id, owner, ttl)
@@ -69,6 +72,8 @@ def replay(config: Config, store: SQLiteStore, detector: Detector, source: str |
                                     lost, heartbeat = None, float("-inf")
                                 failures, last_index = 0, index
                             assert pipeline is not None
+                            while skip_corrupt and reader.gaps:  # before sampling: the gap may fall between samples
+                                pipeline.record_gap(*reader.gaps.pop(0))
                             if index % config.camera(camera_id)["sample_every"]:
                                 continue
                             started = time.perf_counter()
@@ -85,6 +90,8 @@ def replay(config: Config, store: SQLiteStore, detector: Detector, source: str |
                             if max_frames and pipeline.frames >= max_frames:
                                 break
                             component = "camera"
+                        while skip_corrupt and pipeline is not None and reader.gaps:  # damage with no frame after it
+                            pipeline.record_gap(*reader.gaps.pop(0))
                         break
                     except (ValueError, OSError) as exc:
                         if not (live and component == "camera" and failures < reconnect_attempts):

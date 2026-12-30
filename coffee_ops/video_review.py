@@ -35,10 +35,10 @@ def write_json(path,value):
     with Path(path).open("x",encoding="utf-8") as f:json.dump(value,f,indent=2,allow_nan=False)
 
 
-def probe_video(source):
+def probe_video(source,skip_corrupt=False):
     if importlib.util.find_spec("av") is None:
         raise ImportError("Install requirements-video.txt in the isolated video/training environment (PyAV required)")
-    reader=PTSVideoInput(source)
+    reader=PTSVideoInput(source,skip_corrupt=skip_corrupt)
     try:
         first=next(iter(reader))
         return {**reader.metadata,"first_pts":first[1],"first_time_base":first[2],
@@ -92,7 +92,7 @@ def prepare_video(source,directory,model_directory=None,device="cpu",thresholds=
 
 def review_video(config,source,directory,camera_id,run_id,start,*,database=None,sample_every=None,
                  max_frames=None,fixture=None,event_labels=None,export_frames_every=None,max_export_frames=100,
-                 max_journal_frames=100000):
+                 max_journal_frames=100000,skip_corrupt=False):
     destination=Path(directory).resolve();source=Path(source).resolve();capture_start=utc(start)
     if destination.exists():raise FileExistsError("Output directory exists; preserve it and choose a new directory")
     camera=config.camera(camera_id);sampling=sample_every if sample_every is not None else camera["sample_every"]
@@ -103,7 +103,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
         raise ValueError(f"max-export-frames must be 1..{MAX_REVIEW_FRAMES}")
     if type(max_journal_frames) is not int or max_journal_frames<1:raise ValueError("max-journal-frames must be positive")
     journal_limit=config.data["tracker"]["max_detections"];journal_frames=0;journal_truncated=False
-    info=probe_video(source)
+    info=probe_video(source,skip_corrupt)
     if (info["width"],info["height"])!=(camera["width"],camera["height"]):raise ValueError("Video dimensions differ from calibration; prepare/recalibrate this video")
     identity=file_hash(str(source));source_stat=source.stat()
     labels_document=None
@@ -119,7 +119,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
     destination.mkdir(parents=True,exist_ok=False)
     write_json(destination/"run_manifest.json",{"source_sha256":identity,"source_name":source.name,"video":info,
         "camera_id":camera_id,"run_id":run_id,"capture_start":stamp(capture_start),"config_hash":config.digest,
-        "config":config.data,"config_root":str(config.root),"sample_every":sampling,
+        "config":config.data,"config_root":str(config.root),"sample_every":sampling,"skip_corrupt":skip_corrupt,
         "scope":"synthetic fixture, not model accuracy" if fixture else "unlabeled local model inference unless independent labels supplied"})
     monitor=ResourceMonitor();monitor.start()
     store=reader=writer=detector=pipeline=raw_journal=None
@@ -140,12 +140,13 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
         with store.camera_lease(camera_id,run_id,max(60,config.data["model"]["inference_timeout_seconds"]+30)) as owner:
             pipeline=Pipeline(config,store,camera_id,run_id,start,identity,metadata)
             pipeline.health("running")
-            reader=PTSVideoInput(source)
+            reader=PTSVideoInput(source,skip_corrupt=skip_corrupt)
             writer=PTSVideoWriter(destination/"annotated.mp4",camera["width"],camera["height"],info["rate"])
             with (destination/"frames.jsonl").open("x",encoding="utf-8") as journal:
                 for index,pts,time_base,offset,image in reader:
                     frame_started=time.perf_counter();last_offset=offset;decoded+=1
                     store.renew_lease(camera_id,owner,max(60,config.data["model"]["inference_timeout_seconds"]+30))
+                    while reader.gaps:pipeline.record_gap(float(reader.gaps[0][0]),reader.gaps.pop(0)[1])
                     sampled=index%sampling==0;detections=[]
                     proposals: list[Detection] = []
                     if sampled:
@@ -185,6 +186,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                             "image_sha256":file_hash(str(frames_dir/image_name))})
                         next_export=float(offset)+export_frames_every;sample_count+=1
                     if max_frames is not None and decoded>=max_frames:break
+            while reader.gaps:pipeline.record_gap(float(reader.gaps[0][0]),reader.gaps.pop(0)[1])
             writer.close();complete=True
             raw_journal.metadata["truncated"]=journal_truncated
             raw_journal.close(complete=True)
