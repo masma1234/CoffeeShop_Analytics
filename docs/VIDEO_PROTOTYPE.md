@@ -81,6 +81,34 @@ Low-score raw proposals are kept in data exports instead of flooding the overlay
 being treated as independently accepted people. Confidence is not a calibrated
 preparation/handover probability.
 
+## Table zone proposals
+
+The model can suggest table zones. A suggestion is never used until you confirm it.
+
+1. In the generated `config.json`, set `"enabled": true` for the `diningtable`
+   class. `prepare-video` leaves it off. Keep its threshold.
+2. Run `annotate-video` with that config.
+3. Propose zones from that run:
+
+   ```powershell
+   & $vp -m coffee_ops propose-table-zones --review var/my-video-review --source 'C:\Videos\my-cafe.mp4' --directory var/my-tables
+   ```
+
+4. Open `preview.jpg`. In `table_zones.json`, set `"confirmed": true` on each table
+   you accept, set its `capacity` (seats), and edit its `polygon`. The model sees the
+   tabletop, but occupancy tests the centre of each person's box, so extend the
+   polygon over the seats. Leave one of two overlapping entries unconfirmed: a
+   person inside two zones is assigned to neither.
+5. Write a new config beside the original, then run `annotate-video` with it and a
+   new `--run-id`:
+
+   ```powershell
+   & $vp -m coffee_ops --config var/my-video-config/config.json apply-table-zones --proposal var/my-tables/table_zones.json --new-config var/my-video-config/config-tables.json
+   ```
+
+Only tables seen in at least half of the sampled frames are proposed; add others to
+the zones by hand. Do not use a proposal from a clip in which the camera moved.
+
 ## Output files
 
 Frame evaluation requires a completed detection journal bound to the annotation

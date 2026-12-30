@@ -77,6 +77,13 @@ def parser() -> argparse.ArgumentParser:
     video.add_argument("--export-frames-every", type=float, help="Optional annotation JPEG interval")
     video.add_argument("--max-export-frames", type=int, default=100, help="Annotation JPEG cap, up to 10000")
     video.add_argument("--max-journal-frames", type=int, default=100000, help="Inferred frames whose raw proposals are journaled")
+    propose = sub.add_parser("propose-table-zones", help="Propose table zones from a review run's dining table boxes; nothing is used until confirmed")
+    propose.add_argument("--review", required=True, help="annotate-video output directory with diningtable enabled")
+    propose.add_argument("--source", required=True)
+    propose.add_argument("--directory", required=True)
+    confirm = sub.add_parser("apply-table-zones", help="Copy the confirmed table zones into a new config beside --config")
+    confirm.add_argument("--proposal", required=True)
+    confirm.add_argument("--new-config", required=True)
     frame_eval = sub.add_parser("evaluate-video-frames", help="Evaluate reviewed YOLO labels for exported review frames")
     frame_eval.add_argument("--review-directory", required=True)
     frame_eval.add_argument("--labels-dir", required=True)
@@ -199,6 +206,12 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
             fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every,
             max_export_frames=args.max_export_frames,max_journal_frames=args.max_journal_frames,
             skip_corrupt=args.skip_corrupt)
+    if cmd == "propose-table-zones":
+        from .table_zones import propose_table_zones
+        return propose_table_zones(args.review,args.source,args.directory)
+    if cmd == "apply-table-zones":
+        from .table_zones import apply_table_zones
+        return apply_table_zones(args.config,args.proposal,args.new_config)
     if cmd == "evaluate-video-frames":
         from .review_labels import evaluate_review_frames
         return evaluate_review_frames(args.review_directory,args.labels_dir,args.classes,args.labels_reviewed)
@@ -343,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileExistsError(f"Output artifact already exists: {output}")
             output.parent.mkdir(parents=True, exist_ok=True)
         config = Config.load(args.config)
-        pure_commands = {"pilot-evaluate", "check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
+        pure_commands = {"pilot-evaluate", "check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames", "propose-table-zones", "apply-table-zones"}
         if args.command not in pure_commands:
             store = SQLiteStore(args.db or config.path(config.data["storage"]["path"]))
         result = dispatch(args, config, store)
