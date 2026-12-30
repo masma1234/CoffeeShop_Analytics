@@ -1,6 +1,7 @@
 """Local business-day read models with explicit observation coverage."""
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -8,6 +9,10 @@ from typing import Any
 
 from .schema import key, stamp, utc
 from .storage import SQLiteStore
+
+
+def _crossing_buckets() -> dict:
+    return {name: {"person_entered": 0, "person_exited": 0} for name in ("observed", "uncertain_door", "unobserved")}
 
 
 def business_window(day: str, timezone: str = "UTC", start_hour: int = 0) -> tuple[datetime, datetime]:
@@ -45,10 +50,12 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
         hours.append({"utc_start":stamp(cursor),"local_start":cursor.astimezone(zone).isoformat(),
                       "duration_seconds":(stop-cursor).total_seconds(),
                       "person_entered":0,"person_exited":0,"visual_product_events":{},
-                      "traffic_observed_camera_seconds":0.})
+                      "crossings_by_time":_crossing_buckets(),
+                      "traffic_observed_camera_seconds":0.,"traffic_uncertain_door_seconds":0.})
         cursor = stop
     counts: Counter[str] = Counter()
     products: Counter[str] = Counter()
+    crossings: list[tuple[str, float, str, int]] = []  # camera, time, kind, hour
     sales: Counter[str] = Counter()
     excluded_traffic: Counter[str] = Counter()
     with store.snapshot():
@@ -61,10 +68,12 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
                     continue
             if event.get("status") not in {"observed", "confirmed"}:
                 continue
-            bucket = hours[min(len(hours)-1, int((utc(event["timestamp"])-start).total_seconds()//3600))]
+            hour = min(len(hours)-1, int((utc(event["timestamp"])-start).total_seconds()//3600))
+            bucket = hours[hour]
             if kind in {"person_entered", "person_exited"}:
                 counts[kind] += 1
                 bucket[kind] += 1
+                crossings.append((event["camera_id"], utc(event["timestamp"]).timestamp(), kind, hour))
             elif kind in {"placed", "transferred", "removed"}:
                 label = f"{event['product_class']}:{kind}"
                 products[label] += 1
@@ -112,7 +121,8 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
         prior_frames: dict[str, dict] = {}
         run_gates: dict[tuple[str, str], float | None] = {}
         covered_cameras: set[str] = set()
-        uncertain_door_seconds = 0.
+        # Per camera, in time order: [start, end, bucket] intervals that classify both seconds and crossings.
+        spans: defaultdict[str, list[list]] = defaultdict(list)
         for frame in store.between("frames",stamp(start-timedelta(seconds=max_observation_gap)),stamp(end),camera_id,run_id):
             camera,run=frame["camera_id"],frame["run_id"]
             gate_key=(camera,run)
@@ -132,15 +142,26 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
                 interval_start=utc(previous_frame["_timestamp"]).timestamp();interval_end=utc(frame["_timestamp"]).timestamp()
                 if 0<interval_end-interval_start<=gap:
                     interval_start,interval_end=max(interval_start,start_s),min(interval_end,end_s)
-                    if frame.get("uncertain_lines") or previous_frame.get("uncertain_lines"):
-                        uncertain_door_seconds+=max(0.,interval_end-interval_start)
-                        interval_end=interval_start  # a door may have been crossed unseen: not observed
+                    # A door may have been crossed unseen: that time is not observed time.
+                    doubt = bool(frame.get("uncertain_lines") or previous_frame.get("uncertain_lines"))
+                    name, field = (("uncertain_door","traffic_uncertain_door_seconds") if doubt
+                                   else ("observed","traffic_observed_camera_seconds"))
+                    if interval_start<interval_end:
+                        spans[camera].append([interval_start,interval_end,name])
                     while interval_start<interval_end:
                         index=min(len(hours)-1,int((interval_start-start_s)//3600))
                         bucket_end=min(interval_end,start_s+(index+1)*3600)
-                        hours[index]["traffic_observed_camera_seconds"]+=bucket_end-interval_start
+                        hours[index][field]+=bucket_end-interval_start
                         interval_start=bucket_end
             prior_frames[camera]=frame
+        by_time = _crossing_buckets()
+        ends = {camera: [span[1] for span in found] for camera, found in spans.items()}
+        for camera, ts, kind, hour in crossings:
+            found = spans.get(camera, [])
+            at = bisect_left(ends.get(camera, []), ts)  # first interval ending at or after the crossing
+            name = found[at][2] if at < len(found) and found[at][0] < ts else "unobserved"
+            by_time[name][kind] += 1
+            hours[hour]["crossings_by_time"][name][kind] += 1
         tables = []
         total_seconds = end_s-start_s
         for (camera, table), times in sorted(duration.items()):
@@ -163,10 +184,11 @@ def business_report(store: SQLiteStore, day: str, timezone: str = "UTC", start_h
                    "in_store_occupancy_estimate":None,"roles":"unknown",
                    "excluded_after_review":dict(excluded_traffic),
                    "observed_camera_seconds":sum(h["traffic_observed_camera_seconds"] for h in hours),
-                   "uncertain_door_seconds":uncertain_door_seconds,
+                   "uncertain_door_seconds":sum(h["traffic_uncertain_door_seconds"] for h in hours),
+                   "crossings_by_time":by_time,
                    "calibrated_cameras_with_frames":sorted(covered_cameras),
                    "sampling_coverage_fraction":sum(h["traffic_observed_camera_seconds"] for h in hours)/(len(covered_cameras)*(end_s-start_s)) if covered_cameras else None,
-                   "coverage_notice":"Reliable adjacent sampled frames with configured lines/person detection and no borderline person across a line; not a guarantee every crossing was observable. Zero counts without coverage are not verified zero traffic.",
+                   "coverage_notice":"Reliable adjacent sampled frames with configured lines/person detection and no borderline person across a line; not a guarantee every crossing was observable. Zero counts without coverage are not verified zero traffic. For a rate, divide crossings_by_time.observed by observed_camera_seconds; person_entered and person_exited are totals over all time.",
                    "notice":"Crossings are not globally unique customers; initial occupancy and unseen doors are unknown."},
         "tables":tables,"visual_product_events":dict(products),"confirmed_sold_units":dict(sales),
         "confirmed_sales_source":"paid_POS_only","max_observation_gap_seconds":max_observation_gap,

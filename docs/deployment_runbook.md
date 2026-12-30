@@ -40,6 +40,17 @@ threshold, and that no live track explains, casts doubt where it is:
 - a door line its box covers is listed in `uncertain_lines`, and that time is left
   out of the observed traffic time (`uncertain_door_seconds` in business reports).
 
+A weak box that has not moved for `rules.still_doubt_seconds` (default 10, not
+tuned on café footage) stops casting doubt on door lines until it moves. Tables,
+counters and pickup points stay uncertain. A real person who is weakly seen and
+stands motionless that long is treated the same way.
+
+Business reports split crossings the same way as time, in `crossings_by_time`:
+`observed`, `uncertain_door`, and `unobserved` (unreliable frames, gaps or no
+frames). For a rate, divide the `observed` counts by `observed_camera_seconds`.
+`person_entered` and `person_exited` remain totals over all three, so do not divide
+those by observed time.
+
 Tracked crossings and product events are still recorded. Status shows the current
 `uncertain_zones` and `uncertain_lines`, or null when nothing is being observed.
 

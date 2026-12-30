@@ -143,7 +143,8 @@ class Config:
         if type(d["tracker"].get("low_score_association", True)) is not bool:
             raise ValueError("low_score_association must be boolean")
         number(d["tracker"].get("max_speed_widths_per_second", .5), "tracker max speed", 0.001)
-        _keys(d["rules"], {"occupy_seconds", "empty_seconds", "movement_seconds", "disappear_seconds", "long_occupancy_seconds", "alert_cooldown_seconds", "low_confidence", "instability_ratio", "queue_limit", "authorized_product_zones"}, {"product_evidence", "possible_unpaid_exit"})
+        _keys(d["rules"], {"occupy_seconds", "empty_seconds", "movement_seconds", "disappear_seconds", "long_occupancy_seconds", "alert_cooldown_seconds", "low_confidence", "instability_ratio", "queue_limit", "authorized_product_zones"}, {"product_evidence", "possible_unpaid_exit", "still_doubt_seconds"})
+        number(d["rules"].get("still_doubt_seconds", 10), "still_doubt_seconds", 0.001)
         if type(d["rules"].get("possible_unpaid_exit", False)) is not bool:
             raise ValueError("possible_unpaid_exit must be boolean")
         if "product_evidence" in d["rules"]:

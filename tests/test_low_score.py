@@ -122,6 +122,70 @@ class DoubtAtDoorsAndCounters(Case):
         self.assertEqual((traffic["observed_camera_seconds"], traffic["uncertain_door_seconds"]), (2, 3))
 
 
+class StillWeakBoxes(Case):
+    """A weak box that never moves is furniture or a poster, not someone slipping through a door."""
+    scene, doubts = DoubtAtDoorsAndCounters.scene, DoubtAtDoorsAndCounters.doubts
+
+    def lines(self, seconds, box):
+        pipe = self.scene()
+        for i, t in enumerate(seconds):
+            pipe.process(i, t, [weak(box(t))] if box(t) else [])
+        return dict(zip(seconds, self.doubts("uncertain_lines")))
+
+    def test_a_still_box_stops_casting_doubt_after_a_while(self):
+        seen = self.lines(range(20), lambda t: AT_DOOR)
+        self.assertEqual([t for t, lines in seen.items() if lines], list(range(10)))
+
+    def test_brief_flicker_does_not_restart_the_wait(self):
+        seen = self.lines(range(20), lambda t: None if t % 3 == 2 else AT_DOOR)
+        self.assertEqual([t for t, lines in seen.items() if lines], [0, 1, 3, 4, 6, 7, 9])
+
+    def test_doubt_returns_as_soon_as_the_box_moves(self):
+        moved = (210, 90, 240, 170)
+        seen = self.lines(range(16), lambda t: AT_DOOR if t < 14 else moved)
+        self.assertEqual((seen[13], seen[14], seen[15]), ([], ["door"], ["door"]))
+
+    def test_slow_drift_is_not_standing_still(self):
+        seen = self.lines(range(20), lambda t: (200 + 4 * t, 90, 230 + 4 * t, 170))
+        self.assertTrue(all(seen.values()))
+
+    def test_tables_and_counters_stay_uncertain_however_still_the_box(self):
+        pipe = self.scene()
+        for t in range(20):
+            pipe.process(t, t, [weak(AT_COUNTER)])
+        self.assertEqual(self.doubts("uncertain_zones")[-1], ["counter"])
+
+
+class CrossingsByTime(Case):
+    scene = DoubtAtDoorsAndCounters.scene
+
+    def walk(self, pipe, first, with_doubt):
+        for n, y in enumerate((70, 70, 70, 100, 160, 190, 190, 190)):
+            t = first + n * .5
+            boxes = [Detection(0, (200, y - 30, 230, y + 30), .9)]
+            pipe.process(first * 2 + n, t, boxes + ([weak(AT_DOOR)] if with_doubt else []))
+
+    def test_crossings_and_seconds_are_split_the_same_way(self):
+        pipe = self.scene()
+        self.walk(pipe, 0, with_doubt=False)
+        for n in range(8, 16):
+            pipe.process(n, n * .5, [])
+        self.walk(pipe, 8, with_doubt=True)
+        self.store.append("events", "replayed", "2026-01-01T00:30:00Z", {  # no frames around it
+            "event_id": "replayed", "kind": "person_exited", "timestamp": "2026-01-01T00:30:00Z",
+            "camera_id": "shop", "run_id": "run", "status": "observed"})
+        report = business_report(self.store, "2026-01-01")
+        traffic = report["traffic"]
+        split = {name: (counts["person_entered"], counts["person_exited"])
+                 for name, counts in traffic["crossings_by_time"].items()}
+        self.assertEqual(split, {"observed": (1, 0), "uncertain_door": (1, 0), "unobserved": (0, 1)})
+        self.assertEqual((traffic["person_entered"], traffic["person_exited"]), (2, 1))
+        hour = next(h for h in report["hourly"] if h["person_entered"])
+        self.assertEqual(hour["crossings_by_time"], traffic["crossings_by_time"])
+        self.assertEqual(hour["traffic_uncertain_door_seconds"], traffic["uncertain_door_seconds"])
+        self.assertGreater(traffic["uncertain_door_seconds"], 0)
+
+
 class LowScoreAssociation(Case):
     def run_cup(self, scores, **tracker):
         pipe = self.pipeline(**tracker)

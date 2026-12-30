@@ -6,9 +6,14 @@ from datetime import datetime, timezone
 
 from .config import Config
 from .schema import Observation, key, stamp
+from .tracker import iou
 from .traffic import TrafficEngine, box_meets_line
 from .product_evidence import ProductEvidenceEngine
 from .zones import TableState, assign, contains
+
+
+# A weak box overlapping where it first appeared this much has not moved.
+STILL_IOU = .7
 
 
 @dataclass
@@ -34,10 +39,31 @@ class EventEngine:
         self.tracks: dict[int, ZoneTrack] = {}
         self.doubt: dict[str, list[str]] = {"zones": [], "lines": []}  # where the last frame is uncertain
         self.zone_kinds = {z["id"]: z["kind"] for z in self.zones}
+        self.still: list[list] = []  # weak person boxes: [first box, first seen, last seen]
         self.traffic = TrafficEngine(config, camera_id, run_id)
         self.product_evidence = ProductEvidenceEngine(config,camera_id,run_id)
 
+    def _moving(self, boxes: list, ts: float) -> list:
+        """Drop weak boxes that have stayed put: a poster or a coat cannot walk through a door.
+
+        shortcut: a real person weakly seen and motionless that long is treated the same until
+        they move; tune rules.still_doubt_seconds on café footage.
+        """
+        # Flicker shorter than the tracker's own patience does not restart the wait.
+        self.still = [s for s in self.still if ts-s[2] <= self.config.data["tracker"]["max_age_seconds"]]
+        moving = []
+        for box in boxes:
+            seen = next((s for s in self.still if iou(s[0], box) >= STILL_IOU), None)
+            if seen is None:
+                seen = [box, ts, ts]
+                self.still.append(seen)
+            seen[2] = ts
+            if ts-seen[1] < self.rules.get("still_doubt_seconds", 10):
+                moving.append(box)
+        return moving
+
     def reset(self) -> None:
+        self.still.clear()
         self.tracks.clear()
         self.traffic.reset()
         self.product_evidence.reset()
@@ -125,6 +151,7 @@ class EventEngine:
                     for t in confirmed):
                 doubtful_zones.append(zone["id"])
         # A borderline person across a door may have crossed uncounted. Tracked crossings are kept.
+        moving = self._moving(boxes, ts)
         self.doubt = {"zones": doubtful_zones, "lines": [line["id"] for line in self.traffic.lines
-                                                         if any(box_meets_line(b, line) for b in boxes)]}
+                                                         if any(box_meets_line(b, line) for b in moving)]}
         return events, states
