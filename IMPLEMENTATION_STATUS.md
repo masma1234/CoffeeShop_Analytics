@@ -14,7 +14,7 @@ material below where they differ. No cafe accuracy has been measured.
 | Camera motion | Comparison with a fixed reference, people masked, `unknown` separate from `still` | Fixtures and generated images |
 | Detector | Person doubt limited to tables, counter and pickup zones and door lines, optional counter crops, pixels-per-cup check; `evaluate-model` uses the configured backend | 16 px cup target is a design estimate |
 | Evaluation | `pilot-evaluate`: detection, tracking, events, counts, session-resampled intervals | Waiting for labelled cafe sessions |
-| POS | Terminal mapping, quarantine, untouched source row kept | Synthetic exports only; no real till |
+| POS | Terminal mapping, quarantine, allowlisted source columns kept, others discarded | Synthetic exports only; no real till |
 | Video | Real presentation timestamps, stream-copied trims accepted | Needs PyAV; the CPU-only profile assumes a constant frame rate and rejects trims |
 | Storage | Schema 3 without duplicate tracks, backed-up and audited purge, bounded journals | No retention period chosen |
 | Training | `scripts/train_rtdetr.py` with resume and run manifest | Smoke run only |

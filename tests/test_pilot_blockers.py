@@ -201,9 +201,40 @@ class RealPosExport(TempCase):
         self.assertEqual((line["camera_id"], line["zone_id"], line["quantity"]), ("shop", "counter", 1))
         self.assertEqual([r["sku"] for r in store.records("pos_quarantine")], ["TSHIRT"])
         raw = [r["payload"] for r in store.records("pos_raw")]
-        self.assertIn(self.row, raw, "the untouched source row, prices included, must be preserved")
+        self.assertIn(self.row, raw, "allowlisted columns, prices included, are kept as received")
         self.assertEqual(import_orders(store, MockPOSAdapter(rows), settings), 0, "re-import is idempotent")
         self.assertEqual(len(store.records("pos_quarantine")), 1)
+
+    def test_blocker_columns_outside_the_allowlist_are_never_stored(self):
+        store = SQLiteStore(self.root / "private.db")
+        self.stores.append(store)
+        private = {"customer_name": "Amira Ben Salah", "phone": "+216 20 000 000", "note": "ring twice",
+                   "camera_id": "shop", "zone_id": "counter", "revision": "1"}
+        rows = [{**self.row, **private}, {**self.row, "line_id": "2", "sku": "TSHIRT", **private}]
+        with self.assertLogs("coffee_ops", "WARNING") as logs:
+            self.assertEqual(import_orders(store, MockPOSAdapter(rows), self.settings()), 1)
+        kept = [r["payload"] for r in store.records("pos_raw")]
+        kept += [r["payload"] for r in store.records("pos_quarantine")]
+        self.assertEqual([sorted(row) for row in kept], [sorted(self.row)] * 3)
+        dumped = "\n".join(store.db.iterdump())  # every table, and the record ids
+        message = "\n".join(logs.output)
+        for name in ("customer_name", "phone", "note"):
+            self.assertIn(name, message)
+            self.assertNotIn(private[name], dumped)
+            self.assertNotIn(private[name], message)
+        # The record id must not be a fingerprint of what was dropped.
+        changed = [{**row, "customer_name": "Someone Else"} for row in rows]
+        self.assertEqual(import_orders(store, MockPOSAdapter(changed), self.settings()), 0)
+        self.assertEqual((len(store.records("pos_raw")), len(store.records("pos_quarantine"))), (2, 1))
+
+    def test_blocker_an_allowed_column_cannot_smuggle_a_nested_object(self):
+        store = SQLiteStore(self.root / "nested.db")
+        self.stores.append(store)
+        for column in ("discount", "channel"):
+            with self.subTest(column=column), self.assertRaises(ValueError) as caught:
+                import_orders(store, MockPOSAdapter([{**self.row, column: {"customer": "Amira"}}]), self.settings())
+            self.assertNotIn("Amira", str(caught.exception))
+        self.assertEqual(store.records("pos_raw") + store.records("orders"), [])
 
     def test_guard_unmapped_sku_is_still_rejected_by_default(self):
         store = SQLiteStore(self.root / "strict.db")

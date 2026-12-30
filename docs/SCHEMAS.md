@@ -62,6 +62,15 @@ revision to change payment state; order timestamp/SKU/quantity/camera/zone remai
 immutable. Corrections need a separate line. Latest revision wins even if received
 out of order. Partial refunds and financial amounts require a future financial ledger.
 
+`pos_raw` and `pos_quarantine` keep only these columns, matched by exact name:
+`order_id`, `line_id`, `timestamp`, `sku`, `quantity`, `payment_status`,
+`terminal_id`, `channel`, `price`, `unit_price`, `discount` and `tax`. Every other
+column is discarded before writing, and `import-pos` logs the discarded names, never
+their values. `camera_id`, `zone_id` and `revision` are still recorded on the order
+line. An allowed column that holds a list or an object is refused. Databases written
+before 30 December 2026 still hold complete source rows: nothing rewrites them, so
+delete and re-import such a database if the export had personal data.
+
 All timestamps are normalized to UTC with explicit offsets required. Daily reports
 group by order capture date, not import date. Refund revisions restate that date's
 derived unit total; older daily aggregate versions remain available.
@@ -113,7 +122,7 @@ Record kinds: `runs`, `cameras`, `zones`, `class_catalog`, `model_versions`, `fr
 
 Each `observations` record holds every track of one frame once, including
 `age_seconds`, `assigned_table`, `zone` and `zone_entered_at`, plus
-`visible_product_ids`. `pos_raw` keeps each source row untouched under `payload`;
+`visible_product_ids`. `pos_raw` keeps only the allowlisted source columns under `payload` (see POS lines);
 `pos_quarantine` lists rows set aside for an unmapped SKU. `capture_gaps` records an
 interruption of live capture. A `frames` record lists `uncertain_zones` and
 `uncertain_lines` when a borderline person covers them. `purges` is the audit trail of `purge-frames`. Allocation tables enforce one visual event per allocation and

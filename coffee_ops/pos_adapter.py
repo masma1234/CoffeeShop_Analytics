@@ -3,12 +3,18 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Iterable, Protocol
 
 from .schema import key, stamp, utc
 from .storage import SQLiteStore
+
+
+# The only source columns kept in pos_raw and pos_quarantine; a real export may name customers or staff.
+RAW_COLUMNS = frozenset({"order_id", "line_id", "timestamp", "sku", "quantity", "payment_status",
+                         "terminal_id", "channel", "price", "unit_price", "discount", "tax"})
 
 
 class POSAdapter(Protocol):
@@ -79,19 +85,26 @@ def import_orders(store: SQLiteStore, adapter: POSAdapter, config: dict, quarant
     """Return the number of new order lines; `quarantined` collects rows set aside for an unmapped SKU."""
     count = 0
     quarantine = config.get("unmapped_sku") == "quarantine"
+    dropped: set[str] = set()
     with store.transaction():
         for raw in adapter.orders():
             if None in raw:
                 raise ValueError("POS row has more values than column headers")
+            kept = {name: value for name, value in raw.items() if name in RAW_COLUMNS}
+            for name, value in kept.items():
+                if not isinstance(value, (str, int, float, type(None))):
+                    raise ValueError(f"POS column {name} must hold a single value")
             located = _with_location(raw, config.get("terminals", {}))
             unmapped = quarantine and located.get("sku") not in config["sku_classes"]
             # A quarantined row must still be well formed apart from its SKU.
             row = normalize(located, {**config["sku_classes"], located.get("sku"): None} if unmapped else config["sku_classes"])
-            store.append("pos_raw", key(raw), row["timestamp"], {"payload": raw})
+            dropped.update(raw.keys() - RAW_COLUMNS)
+            # The id is built from the kept columns only, so it cannot fingerprint a dropped value.
+            store.append("pos_raw", key(kept), row["timestamp"], {"payload": kept})
             if unmapped:
-                store.append("pos_quarantine", key(raw), row["timestamp"],
+                store.append("pos_quarantine", key(kept), row["timestamp"],
                              {"order_id": row["order_id"], "line_id": row["line_id"], "sku": row["sku"],
-                              "reason": "unmapped_sku", "payload": raw})
+                              "reason": "unmapped_sku", "payload": kept})
                 if quarantined is not None:
                     quarantined.append(row["sku"])
                 continue
@@ -99,4 +112,6 @@ def import_orders(store: SQLiteStore, adapter: POSAdapter, config: dict, quarant
             if prior and any(prior[k] != row[k] for k in ("sku", "quantity", "camera_id", "zone_id", "timestamp", "product_class", "channel", "terminal_id")):
                 raise ValueError("Order revision may change payment status only; corrections require a separate line")
             count += store.append("orders", key(row["id"], row["revision"]), row["timestamp"], row)
+    if dropped:  # names only, never values
+        logging.getLogger("coffee_ops").warning("POS columns not kept in the source copy: %s", ", ".join(sorted(dropped)))
     return count
