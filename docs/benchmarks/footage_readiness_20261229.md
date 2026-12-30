@@ -258,20 +258,23 @@ Check them on validation footage before relying on door counts or coverage.
 
 ## Tests and container checks
 
-Code at commit `a1deb2e`.
+Code at commit `43e9d7d`, run locally.
 
 | Profile | Result |
 |---|---|
-| Windows video, `scripts/check_quality.py` | 9 of 9 checks; 293 passed, none skipped |
-| Windows CUDA environment, `unittest` | 293 run, 2 skipped (YOLO-only) |
-| Clean local clone, Windows video environment | 293 passed |
-| Linux video image (`Dockerfile`, `video-test`) | 293 run, 3 skipped (CCTV-style clips); egress check passed |
-| Linux RT-DETR image (`Dockerfile.permissive`, `test`) | 9 of 9 checks; 288 passed, 5 skipped (3 CCTV-style clips, 2 YOLO-only); 88% coverage |
-| RT-DETR runtime image, `scripts/verify_container.py` | passed: non-root, read-only root, authenticated health, no outbound network |
+| Windows video, `scripts/check_quality.py` | 9 of 9 checks; 305 passed, none skipped; 88 % coverage |
+| Windows CUDA environment, `unittest` | 305 run, 2 skipped (YOLO-only) |
+| Clean local clone, Windows video environment | 305 passed |
+| Linux video image (`Dockerfile`, `video-test`) | 305 run, none skipped; egress check passed |
+| Linux RT-DETR image (`Dockerfile.permissive`, `test`) | 9 of 9 checks; 303 passed, 2 skipped (YOLO-only); 88 % coverage |
+| RT-DETR runtime image, `scripts/verify_container.py` | passed: non-root, read-only root, authenticated health, no outbound network; no `ffmpeg` |
 
-The three CCTV-style clip tests need the `ffmpeg` program, which neither image
-contains, so they ran only on Windows. Container dependency locks are unchanged
-from `3f31343`; the images were not scanned again.
+The CCTV-style clip tests need the `ffmpeg` program. Both test images now install
+it, so no profile above skips them; the runtime image does not. CI's CPU jobs
+still skip those three tests because they have no PyAV.
+
+The first run of the RT-DETR image check on this branch failed: `mypy` rejected an
+untyped list added with the private-memory sampler. It is fixed in `8ba3ef0`.
 
 ## Windows CUDA environment audit, 29 December
 
