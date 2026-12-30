@@ -25,6 +25,21 @@ status or original dates of historical audit evidence.
 - The 13 were patched: a newer pinned base image and packages, and Transformers
   5.25.0. A local scan of the rebuilt image found 1 medium match (pillow 13.0.0,
   no fix listed), no high or critical, and 101 SBOM components.
+- [Run 52644795341](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52644795341) on `8273e42`, 30 December:
+
+  | Job | Result |
+  |---|---|
+  | Ubuntu video | Passed: 305 tests, none skipped |
+  | Windows video | Passed: 305 tests, none skipped |
+  | Ubuntu CPU | Passed: 274 tests, 31 skipped (optional video and model packages) |
+  | Windows CPU | Passed: 274 tests, 31 skipped |
+  | image-security | Failed, at the root-LICENSE step only |
+
+  In the image job the RT-DETR image passed 9 of 9 checks (303 tests, 2 YOLO-only
+  skips) and the isolated-container check. The strict HIGH/CRITICAL step passed:
+  1 medium match (pillow 13.0.0, CVE-2026-137940), nothing higher, 101 SBOM
+  components. The run before it failed because the Windows runner has no `unzip`
+  for the `ffmpeg` install step; `8273e42` fixes that.
 - Still required from the owner: a source license, footage permission and a
   retention period, acceptance thresholds, the POS export to support, and any
   publication or deployment.

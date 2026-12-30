@@ -276,6 +276,10 @@ still skip those three tests because they have no PyAV.
 The first run of the RT-DETR image check on this branch failed: `mypy` rejected an
 untyped list added with the private-memory sampler. It is fixed in `8ba3ef0`.
 
+On GitHub, [run 52644795341](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52644795341) on `8273e42` passed all four test jobs. Its
+image job failed only for the missing root LICENSE; per-job results are in the
+[release gates](../../GITHUB_READINESS.md).
+
 ## Windows CUDA environment audit, 29 December
 
 `pip-audit` 2.10.1 on the installed packages, run from a separate environment.
