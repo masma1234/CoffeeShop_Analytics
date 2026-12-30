@@ -294,8 +294,11 @@ image job failed only for the missing root LICENSE; per-job results are in the
 base versions 2.13.0 and 0.28.0 were audited separately: none found. **Not
 covered:** the NVIDIA libraries bundled in the torch wheels, other native code
 inside wheels, and the Python interpreter. The Windows environment runs Python
-3.13.2; the Linux image pins 3.13.18, and the releases between them include
-security fixes, so update the Windows interpreter.
+3.13.2; update it to 3.13.17, the newest 3.13 release with a python.org Windows
+installer. The Linux image pins 3.13.18, which is published as source only, so its
+further security fixes have no Windows installer
+([3.13.18 release notes](https://www.python.org/downloads/release/python-31318/),
+checked 30 December 2026).
 
 ## Soak test, 62 minutes
 
@@ -332,8 +335,10 @@ rate. At this scene density storage is about 3 GiB per 12 hours at 5 fps and
 | Application (parent) | 1192 MB | 1193 MB | +1.5 MB per hour |
 | Detector worker | 3446 MB | 3446 MB | +0.5 MB per hour |
 
-No growth worth noting over this hour. One hour does not rule out a slow leak
-across days. Private memory is committed, not resident, but plan for this much:
+No growth worth noting over this hour, **but the run did not keep up: it reached
+8.0 of 15 frames per second and dropped 46 % of the frames.** The result therefore
+covers about 28,900 processed frames, not an hour at the offered rate. One hour
+does not rule out a slow leak across days. Private memory is committed, not resident, but plan for this much:
 the working set the system reports after trimming is far smaller.
 
 | Also measured | Result |
