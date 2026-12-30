@@ -26,6 +26,14 @@ def intersection_fraction(a: tuple, b: tuple, line: dict) -> float | None:
     return t if 0 <= t <= 1 and 0 <= u <= 1 else None
 
 
+def box_meets_line(box: tuple, line: dict) -> bool:
+    """True when the box covers any part of the finite calibrated segment."""
+    x1, y1, x2, y2 = box
+    corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+    return any(x1 <= x <= x2 and y1 <= y <= y2 for x, y in (line["start"], line["end"])) or any(
+        intersection_fraction(a, b, line) is not None for a, b in zip(corners, corners[1:] + corners[:1]))
+
+
 @dataclass
 class CrossingState:
     point: tuple
@@ -35,6 +43,9 @@ class CrossingState:
     since: float = 0
     crossing_at: float | None = None
     confidence: float = 1
+    missed: bool = False
+    bridged: float = 0
+    low_score: int = 0
 
 
 class TrafficEngine:
@@ -56,10 +67,15 @@ class TrafficEngine:
         if not reliable:
             self.reset()
             return []
-        visible = {t.track_id: t for t in tracks if not t.missed and t.hits >= self.min_hits
-                   and self.catalog[t.class_id]["kind"] == "person"}
-        # Never bridge missing observations, a new ID, or an unreliable frame.
-        self.states = {k:s for k,s in self.states.items() if k[1] in visible}
+        live = {t.track_id: t for t in tracks if t.hits >= self.min_hits
+                and self.catalog[t.class_id]["kind"] == "person"}
+        visible = {tid: t for tid, t in live.items() if not t.missed}
+        # Only a live track may bridge missed detections, within max_gap_seconds.
+        # An absent track, a new ID or an unreliable frame never bridges.
+        self.states = {k:s for k,s in self.states.items() if k[1] in live}
+        for (_, tid), kept in self.states.items():
+            if tid not in visible:
+                kept.missed = True
         result = []
         for line in self.lines:
             for tid, track in visible.items():
@@ -69,6 +85,10 @@ class TrafficEngine:
                 if state is None or ts-state.seen > line["max_gap_seconds"]:
                     state = CrossingState(point, ts, since=ts, confidence=track.confidence)
                     self.states[identity] = state
+                if state.missed:
+                    state.bridged += ts-state.seen
+                    state.missed = False
+                state.low_score += track.low_score
                 fraction = intersection_fraction(state.point, point, line)
                 if fraction is not None and state.stable is not None and state.crossing_at is None:
                     state.crossing_at = state.seen + fraction*(ts-state.seen)
@@ -77,7 +97,7 @@ class TrafficEngine:
                 if not side:
                     state.candidate = None
                 elif side == state.stable:
-                    state.candidate, state.crossing_at = None, None
+                    state.candidate, state.crossing_at, state.bridged, state.low_score = None, None, 0, 0
                     state.confidence = track.confidence
                 else:
                     if state.candidate != side:
@@ -99,8 +119,10 @@ class TrafficEngine:
                                 "source_zone":None,"destination_zone":None,"status":"observed",
                                 "role":"unknown","confidence":state.confidence,"schema_version":1,
                                 "evidence":{"run_id":self.run_id,"frame":frame,"anchor":line["anchor"],
-                                            "crossing_timestamp":crossing,"confirmation_timestamp":confirmed}})
+                                            "crossing_timestamp":crossing,"confirmation_timestamp":confirmed,
+                                            "bridged_gap_seconds":round(state.bridged, 6),
+                                            "low_score_observations":state.low_score}})
                         # Re-arm after confirmed residence, even when crossing was outside the segment.
-                        state.stable, state.candidate, state.crossing_at = side, None, None
+                        state.stable, state.candidate, state.crossing_at, state.bridged, state.low_score = side, None, None, 0, 0
                 state.point, state.seen = point, ts
         return result

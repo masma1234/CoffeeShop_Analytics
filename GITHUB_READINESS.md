@@ -8,6 +8,42 @@ results below are prior evidence, not an automatically successful new CI run.
 This page supersedes earlier current-state instructions. It does not change the
 status or original dates of historical audit evidence.
 
+## 29 December 2026
+
+- On the published head `3f31343` of `audit/deep-clean-20261115`, the four
+  Windows/Linux test jobs and the image vulnerability gate passed. The only failing
+  step was the missing root `LICENSE`. This replaces the earlier statements below
+  about 62 high/critical matches, which describe the original baseline.
+- The branch `fix/footage-ready-20261229` is pushed, not merged. It moves the pinned
+  actions to Node 24 releases (checkout v7.0.1, setup-python v7.1.0,
+  upload-artifact v7.0.2) and pins `ubuntu-24.04`.
+- [run 52612137659](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52612137659) on its commit `ee53a33`: all four test jobs passed.
+  `image-security` failed on 13 HIGH and 0 critical matches (86 matches in all,
+  94 SBOM components): glibc and OpenSSL in the base image, and Transformers
+  5.23.0. It also failed the root-LICENSE step. **The zero-finding scan of 17
+  November no longer holds for those same pins.**
+- The 13 were patched: a newer pinned base image and packages, and Transformers
+  5.25.0. A local scan of the rebuilt image found 1 medium match (pillow 13.0.0,
+  no fix listed), no high or critical, and 101 SBOM components.
+- [Run 52644795341](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52644795341) on `8273e42`, 30 December:
+
+  | Job | Result |
+  |---|---|
+  | Ubuntu video | Passed: 305 tests, none skipped |
+  | Windows video | Passed: 305 tests, none skipped |
+  | Ubuntu CPU | Passed: 274 tests, 31 skipped (optional video and model packages) |
+  | Windows CPU | Passed: 274 tests, 31 skipped |
+  | image-security | Failed, at the root-LICENSE step only |
+
+  In the image job the RT-DETR image passed 9 of 9 checks (303 tests, 2 YOLO-only
+  skips) and the isolated-container check. The strict HIGH/CRITICAL step passed:
+  1 medium match (pillow 13.0.0, CVE-2026-137940), nothing higher, 101 SBOM
+  components. The run before it failed because the Windows runner has no `unzip`
+  for the `ffmpeg` install step; `8273e42` fixes that.
+- Still required from the owner: a source license, footage permission and a
+  retention period, acceptance thresholds, the POS export to support, and any
+  publication or deployment.
+
 ## Published source
 
 - Repository: [masma1234/CoffeeShop_Analytics](https://github.com/masma1234/CoffeeShop_Analytics), public.

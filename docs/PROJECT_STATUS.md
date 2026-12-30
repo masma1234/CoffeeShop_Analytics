@@ -9,6 +9,8 @@ Start with the [project overview](../README.md), [implementation status](../IMPL
 - [Latest model selection and verification](benchmarks/model_validation_20261116.md)
 - [Workspace cleanup and retained files](audits/workspace-cleanup-20261116.md)
 - [Offline runbook](deployment_runbook.md)
+- [29 December footage-readiness measurements](benchmarks/footage_readiness_20261229.md)
+- [Capture guide for the cafe owner](CAPTURE_GUIDE.md)
 - [Video review](VIDEO_PROTOTYPE.md)
 - [Annotation contract](annotation_guidelines.md)
 - [Data and evaluation](DATA_AND_EVALUATION.md)

@@ -5,9 +5,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import cv2
 import numpy as np
 
 from coffee_ops.config import Config
+from coffee_ops.evaluation import model_evaluate
 from coffee_ops.detector import YOLODetector, rtdetr_image_processor_class
 from coffee_ops.schema import file_hash
 
@@ -54,6 +56,10 @@ class RTDetrBackendTests(unittest.TestCase):
                 version=metadata["version"], device="cpu", image_size=64, half=False,
                 load_timeout_seconds=120, inference_timeout_seconds=30)
             detector = YOLODetector(config, "shop")
+            # This test is about loading and inference. A loaded machine can need more than
+            # the default two seconds to unload torch; the shutdown deadline has its own tests.
+            # A worker that really hangs is still terminated and fails the exit code below.
+            detector.close_timeout_seconds = 60
             try:
                 result = detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), 0)
                 self.assertIsInstance(result, list)
@@ -63,6 +69,27 @@ class RTDetrBackendTests(unittest.TestCase):
                 detector.close()
             self.assertFalse(detector.process.is_alive())
             self.assertEqual(detector.process.exitcode, 0)
+            # Candidates below the class threshold must reach the pipeline, as with YOLO.
+            for item in config.data["classes"]:
+                item["threshold"] = 1
+            config.data["rules"]["low_confidence"] = 0
+            config.data["tracker"]["low_score_floor"] = 0
+            detector = YOLODetector(config, "shop")
+            try:
+                candidates = detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), 0)
+                self.assertTrue(candidates)
+                self.assertTrue(all(d.confidence < 1 for d in candidates))
+            finally:
+                detector.close()
+            # evaluate-model runs on this backend, not on Ultralytics.
+            (root / "labels").mkdir()
+            (root / "images").mkdir()
+            cv2.imwrite(str(root / "images/a.png"), np.zeros((240, 320, 3), dtype=np.uint8))
+            (root / "labels/a.txt").write_text("1 0.5 0.5 0.1 0.1\n")
+            (root / "data.yaml").write_text("test: images\nnames: {0: person, 1: coffee_cup, 2: table}\n")
+            result = model_evaluate(config, str(root / "data.yaml"), "test")
+            self.assertEqual(result["images"], 1)
+            self.assertIn("coffee_cup", result["detection"]["per_class"])
 
 
 if __name__ == "__main__":

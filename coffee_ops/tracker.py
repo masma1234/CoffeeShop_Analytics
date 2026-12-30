@@ -32,11 +32,21 @@ class _Track:
     last_seen: float
     hits: int = 1
     frames: int = 1
+    low_score: bool = False
+
+
+# Fastest motion the gate allows, in frame widths per second, so it scales with resolution.
+DEFAULT_MAX_SPEED_WIDTHS = 0.5
+# Cap on the frame interval used for the gate; a stalled feed must not open the whole frame.
+MAX_GATE_SECONDS = 0.5
 
 
 class KalmanTracker:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, frame_width: int | None = None):
         self.config = config
+        widths = config.get("max_speed_widths_per_second", DEFAULT_MAX_SPEED_WIDTHS)
+        # Without a frame width the gate stays at the fixed max_distance_pixels.
+        self.max_speed = widths * frame_width if frame_width else 0.0
         self.tracks: list[_Track] = []
         self.next_id = 1
         self.previous_time: float | None = None
@@ -52,7 +62,43 @@ class KalmanTracker:
         x1, y1, x2, y2 = det.bbox
         return np.array([(x1+x2)/2, (y1+y2)/2])
 
-    def update(self, detections: list[Detection], timestamp: float) -> list[Observation]:
+    def _gate(self, track: _Track, seconds: float) -> float:
+        x1, y1, x2, y2 = track.detection.bbox
+        derived = self.max_speed * min(seconds, MAX_GATE_SECONDS) + max(x2-x1, y2-y1) if self.max_speed else 0.0
+        return max(self.config["max_distance_pixels"], derived)
+
+    def _associate(self, tracks: list[_Track], detections: list[Detection],
+                   dt: float, minimum_iou: float = 0) -> list[tuple[_Track, int]]:
+        cost = np.full((len(tracks), len(detections)), 1e6)
+        for i, track in enumerate(tracks):
+            # One frame interval around the predicted position. Widening it with unseen time would
+            # hand a vanished track's identity to a different object that appears elsewhere.
+            gate = self._gate(track, dt)
+            for j, det in enumerate(detections):
+                distance = float(np.linalg.norm(track.state[:2] - self._measurement(det)))
+                if track.detection.class_id == det.class_id and distance <= gate:
+                    old = track.detection.bbox
+                    w, h = old[2]-old[0], old[3]-old[1]
+                    cx, cy = track.state[:2]
+                    overlap = iou((cx-w/2, cy-h/2, cx+w/2, cy+h/2), det.bbox)
+                    if overlap >= minimum_iou:
+                        cost[i, j] = 0.6 * distance/gate + 0.4 * (1-overlap)
+        rows, cols = linear_sum_assignment(cost)
+        return [(tracks[i], int(j)) for i, j in zip(rows, cols) if cost[i, j] < 1e6]
+
+    def _correct(self, track: _Track, det: Detection, timestamp: float, low_score: bool) -> None:
+        hmat = np.eye(2, 4)
+        innovation = self._measurement(det) - hmat @ track.state
+        gain = track.covariance @ hmat.T @ np.linalg.inv(hmat @ track.covariance @ hmat.T + np.eye(2)*4)
+        track.state += gain @ innovation
+        track.covariance = (np.eye(4)-gain @ hmat) @ track.covariance
+        track.detection = det
+        track.last_seen = timestamp
+        track.hits += 1
+        track.low_score = low_score
+
+    def update(self, detections: list[Detection], timestamp: float,
+               low_score: list[Detection] | None = None) -> list[Observation]:
         if isinstance(timestamp, bool) or not math.isfinite(timestamp):
             raise ValueError("Tracker timestamp must be finite")
         if len(detections) > self.config["max_detections"]:
@@ -64,35 +110,24 @@ class KalmanTracker:
         self.tracks = [t for t in self.tracks if timestamp-t.last_seen <= self.config["max_age_seconds"]]
         transition = np.eye(4)
         transition[0, 2] = transition[1, 3] = dt
+        # Velocity random walk: resting objects stay free to start moving.
+        velocity_noise = (self.max_speed or self.config["max_distance_pixels"]) ** 2
+        noise = np.diag([1., 1., velocity_noise, velocity_noise]) * max(dt, 0.001)
         for track in self.tracks:
             track.state = transition @ track.state
-            track.covariance = transition @ track.covariance @ transition.T + np.eye(4) * max(dt, 0.001)
+            track.covariance = transition @ track.covariance @ transition.T + noise
             track.frames += 1
-        cost = np.full((len(self.tracks), len(detections)), 1e6)
-        for i, track in enumerate(self.tracks):
-            for j, det in enumerate(detections):
-                distance = float(np.linalg.norm(track.state[:2] - self._measurement(det)))
-                if track.detection.class_id == det.class_id and distance <= self.config["max_distance_pixels"]:
-                    old = track.detection.bbox
-                    w, h = old[2]-old[0], old[3]-old[1]
-                    cx, cy = track.state[:2]
-                    predicted = (cx-w/2, cy-h/2, cx+w/2, cy+h/2)
-                    cost[i, j] = 0.6 * distance/self.config["max_distance_pixels"] + 0.4 * (1-iou(predicted, det.bbox))
-        rows, cols = linear_sum_assignment(cost)
         assigned: set[int] = set()
-        hmat = np.eye(2, 4)
-        for i, j in zip(rows, cols):
-            if cost[i, j] >= 1e6:
-                continue
-            track, det = self.tracks[i], detections[j]
-            innovation = self._measurement(det) - hmat @ track.state
-            gain = track.covariance @ hmat.T @ np.linalg.inv(hmat @ track.covariance @ hmat.T + np.eye(2)*4)
-            track.state += gain @ innovation
-            track.covariance = (np.eye(4)-gain @ hmat) @ track.covariance
-            track.detection = det
-            track.last_seen = timestamp
-            track.hits += 1
-            assigned.add(int(j))
+        supported: set[int] = set()
+        for track, j in self._associate(self.tracks, detections, dt):
+            self._correct(track, detections[j], timestamp, False)
+            assigned.add(j)
+            supported.add(track.id)
+        if low_score and self.config.get("low_score_association", True):
+            # Second pass: weak proposals may extend a confirmed track, never start one.
+            waiting = [t for t in self.tracks if t.id not in supported and t.hits >= self.config["min_hits"]]
+            for track, j in self._associate(waiting, low_score, dt, minimum_iou=.2):
+                self._correct(track, low_score[j], timestamp, True)
         self.new_tracks = len(detections)-len(assigned)
         if len(self.tracks) + self.new_tracks > self.config["max_tracks"]:
             raise ValueError("Tracker capacity exceeded")
@@ -103,4 +138,5 @@ class KalmanTracker:
                 self.next_id += 1
         return [Observation(t.id, t.detection.class_id, t.detection.bbox, t.detection.confidence,
                             t.created_at, t.last_seen, t.hits, t.last_seen != timestamp,
-                            t.hits/t.frames) for t in self.tracks]
+                            t.hits/t.frames,
+                            t.low_score and t.last_seen == timestamp) for t in self.tracks]

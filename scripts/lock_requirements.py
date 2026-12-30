@@ -52,9 +52,14 @@ def main() -> None:
             digest = hasher.hexdigest()
         metadata = item["metadata"]
         rows.append(f'{metadata["name"]}=={metadata["version"]} --hash=sha256:{digest}')
+    # The wheel index must match the inputs (CPU and CUDA builds live on different ones).
+    indexes = sorted({line for source in args.input for line in Path(source).read_text(encoding="utf-8").splitlines()
+                      if line.startswith("--extra-index-url ")})
+    if len(indexes) > 1:
+        raise ValueError("Inputs name different package indexes")
     header = (f"# Resolved on {platform.system()} {platform.machine()}, Python {platform.python_version()}\n"
               "# One verified wheel hash per package; use only on this platform/Python.\n"
-              "--only-binary=:all:\n--extra-index-url https://download.pytorch.org/whl/cpu\n")
+              "--only-binary=:all:\n" + "".join(line + "\n" for line in indexes))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(header + "\n".join(sorted(rows, key=str.lower)) + "\n", encoding="utf-8")
     print(f"Locked {len(rows)} wheels to {args.output}")

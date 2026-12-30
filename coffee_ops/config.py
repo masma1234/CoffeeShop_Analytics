@@ -82,7 +82,7 @@ class Config:
             names.add(item["name"])
         cameras = set()
         for camera in d["cameras"]:
-            _keys(camera, {"id", "width", "height", "sample_every", "motion_threshold", "zones"}, {"thresholds", "crossing_lines"})
+            _keys(camera, {"id", "width", "height", "sample_every", "motion_threshold", "zones"}, {"thresholds", "crossing_lines", "crops"})
             if not isinstance(camera["id"], str) or not camera["id"].strip() or camera["id"] in cameras:
                 raise ValueError("Camera IDs must be unique")
             cameras.add(camera["id"])
@@ -90,6 +90,10 @@ class Config:
                 if type(camera[field]) is not int or camera[field] < 1:
                     raise ValueError(f"{field} must be a positive integer")
             number(camera["motion_threshold"], "motion threshold", 0, 1)
+            for crop in camera.get("crops", []):
+                if not (isinstance(crop, list) and len(crop) == 4 and all(type(v) is int for v in crop)
+                        and 0 <= crop[0] < crop[2] <= camera["width"] and 0 <= crop[1] < crop[3] <= camera["height"]):
+                    raise ValueError("Each crop must be integer [x1, y1, x2, y2] inside the frame")
             line_ids = set()
             lines = camera.get("crossing_lines", [])
             if not isinstance(lines, list):
@@ -134,8 +138,15 @@ class Config:
                 raise ValueError("Unknown camera threshold class")
             for threshold in camera.get("thresholds", {}).values():
                 number(threshold, "camera threshold", 0, 1)
-        _keys(d["tracker"], {"max_age_seconds", "max_distance_pixels", "min_hits", "max_tracks", "max_detections"})
-        _keys(d["rules"], {"occupy_seconds", "empty_seconds", "movement_seconds", "disappear_seconds", "long_occupancy_seconds", "alert_cooldown_seconds", "low_confidence", "instability_ratio", "queue_limit", "authorized_product_zones"}, {"product_evidence"})
+        _keys(d["tracker"], {"max_age_seconds", "max_distance_pixels", "min_hits", "max_tracks", "max_detections"}, {"max_speed_widths_per_second", "low_score_association", "low_score_floor"})
+        number(d["tracker"].get("low_score_floor", .1), "tracker low score floor", 0, 1)
+        if type(d["tracker"].get("low_score_association", True)) is not bool:
+            raise ValueError("low_score_association must be boolean")
+        number(d["tracker"].get("max_speed_widths_per_second", .5), "tracker max speed", 0.001)
+        _keys(d["rules"], {"occupy_seconds", "empty_seconds", "movement_seconds", "disappear_seconds", "long_occupancy_seconds", "alert_cooldown_seconds", "low_confidence", "instability_ratio", "queue_limit", "authorized_product_zones"}, {"product_evidence", "possible_unpaid_exit", "still_doubt_seconds"})
+        number(d["rules"].get("still_doubt_seconds", 10), "still_doubt_seconds", 0.001)
+        if type(d["rules"].get("possible_unpaid_exit", False)) is not bool:
+            raise ValueError("possible_unpaid_exit must be boolean")
         if "product_evidence" in d["rules"]:
             evidence=d["rules"]["product_evidence"]
             _keys(evidence,{"interaction_distance_pixels","movement_pixels","minimum_interaction_seconds","max_gap_seconds"})
@@ -149,7 +160,14 @@ class Config:
             raise ValueError("Model half must be boolean")
         if type(d["model"].get("image_size",512)) is not int or not 32<=d["model"].get("image_size",512)<=2048:
             raise ValueError("Model image_size must be 32..2048")
-        _keys(d["pos"], {"mode", "window_seconds", "min_confidence", "quantity_tolerance", "sku_classes"})
+        _keys(d["pos"], {"mode", "window_seconds", "min_confidence", "quantity_tolerance", "sku_classes"}, {"terminals", "unmapped_sku"})
+        if d["pos"].get("unmapped_sku", "reject") not in {"reject", "quarantine"}:
+            raise ValueError("unmapped_sku must be reject or quarantine")
+        locations = {(c["id"], z["id"]) for c in d["cameras"] for z in c["zones"]}
+        for terminal, location in d["pos"].get("terminals", {}).items():
+            _keys(location, {"camera_id", "zone_id"})
+            if not terminal or (location["camera_id"], location["zone_id"]) not in locations:
+                raise ValueError("POS terminal must map to a configured camera and zone")
         _keys(d["storage"], {"path"})
         _keys(d["evidence"], {"capture", "directory", "retention_days"})
         for field in ("max_age_seconds", "max_distance_pixels"):
@@ -189,6 +207,21 @@ class Config:
             if metric not in {"detection.precision", "detection.recall", "detection.f1", "detection.mAP50", "detection.mAP50_95", "tracking.IDF1", "tracking.MOTA", "occupancy.accuracy", "occupancy.empty_table_precision", "occupancy.occupied_table_recall", "counting.event_precision", "counting.event_recall", "reconciliation.confirmed_sale_precision"}:
                 raise ValueError(f"Unknown promotion metric: {metric}")
             number(threshold, metric, 0, 1)
+
+    def threshold(self, class_id: int, camera_id: str) -> float:
+        return self.camera(camera_id).get("thresholds", {}).get(str(class_id), self.catalog[class_id]["threshold"])
+
+    def proposal_floor(self, camera_id: str) -> float:
+        """Lowest score any detector backend must report: acceptance, doubt and second pass."""
+        enabled = [self.threshold(cid, camera_id) for cid, item in self.catalog.items() if item["enabled"]]
+        return min(enabled + [self.data["rules"]["low_confidence"] * .5, self.data["tracker"].get("low_score_floor", .1)])
+
+    def weak(self, detections: list, accepted: list, camera_id: str, floor: float) -> list:
+        """Enabled-class proposals in [floor, threshold) that do not duplicate an accepted box."""
+        from .tracker import iou
+        return [d for d in detections
+                if self.catalog[d.class_id]["enabled"] and floor <= d.confidence < self.threshold(d.class_id, camera_id)
+                and not any(a.class_id == d.class_id and iou(a.bbox, d.bbox) > .5 for a in accepted)]
 
     def filter(self, detections: list, camera_id: str) -> list:
         camera = self.camera(camera_id)

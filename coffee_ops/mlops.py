@@ -25,7 +25,9 @@ def promote(store: SQLiteStore, config: Config, evaluation: dict, audit: dict) -
             raise ValueError(f"Promotion failed: {dotted}={value}, required >= {threshold}")
     ts = now()
     entry = {"timestamp": ts, "action": "promote", "model": model, "config_hash": config.digest,
-             "evaluation_hash": key(evaluation), "dataset_audit_hash": key(audit)}
+             "evaluation_hash": key(evaluation), "dataset_audit_hash": key(audit),
+             # "within_camera" evidence says nothing about another cafe or camera.
+             "generalization_scope": audit.get("generalization_scope")}
     registry_id = key(entry)
     entry["registry_id"] = registry_id
     store.append("model_registry", registry_id, ts, entry)

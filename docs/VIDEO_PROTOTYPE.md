@@ -95,12 +95,12 @@ to bypass the check.
 |---|---|
 | `annotated.mp4` | Review video, every decoded frame retained at source-relative PTS |
 | `frames.jsonl` | Exact original PTS/time base, capture time, raw/accepted detections, sampled tracks and event IDs |
-| `detections.json` | Streaming raw enabled-class proposals at confidence floor 0.001, for AP evaluation |
+| `detections.json` | Raw enabled-class proposals down to confidence 0.001: at most `tracker.max_detections` per frame, for the first `--max-journal-frames` (default 100000) inferred frames; `truncated` says when that limit was reached |
 | `predictions.json` | Streaming tracked-frame/table/event export for the existing evaluation format |
 | `events.json`, `events.csv` | Stable-ID event evidence and status; no paid-sale inference |
 | `processing_summary.json` | Completion/failure, frame counts, latency scope, throughput, resources and unavailable business metrics |
 | `run_manifest.json` | Source hash, config/root/hash, capture start, sampling and provenance |
-| `annotation_frames/`, `annotation_frames.json` | Optional sampled JPEGs, exact frame/time/source/group mapping and image hashes; capped at 100 |
+| `annotation_frames/`, `annotation_frames.json` | Optional sampled JPEGs, exact frame/time/source/group mapping and image hashes; 100 by default, `--max-export-frames` up to 10000 |
 | `annotation_classes.txt` | Enabled class names in the proposed labeling order |
 | `event_labels_template.json` | Source-bound **unreviewed** template; not accepted as ground truth |
 | `error_report.json` | Event error cases and review taxonomy when labels exist; otherwise explicitly awaiting labels |
@@ -209,7 +209,8 @@ Original presentation timestamps are retained in `frames.jsonl`. Output MP4 timi
 uses a 1/60000-second time base, with measured rounding error recorded. Odd dimensions
 are padded on the right/bottom. Audio is omitted; source video bytes are unchanged.
 The final-frame duration may use declared stream duration or a nominal-rate estimate
-when a run is truncated. Missing/nonmonotonic PTS and corrupt input fail explicitly.
+when a run is truncated. Missing/nonmonotonic PTS and corrupt input fail explicitly (see
+Damaged recordings for the one opt-in exception).
 
 Decode and encode workers have two-frame queues and deadlines; inference retains
 the existing process/transfer deadlines. Frame/error exports stream to disk, active
@@ -250,3 +251,17 @@ Regression coverage is in `test_product_evidence.py`, `test_video_review.py` and
 check is `scripts/verify_video_prototype.py`. `requirements-video.txt` keeps optional
 dependencies separate. No new shop training, model promotion, remote deployment or
 Git push was performed.
+
+## Damaged recordings
+
+A recording with damaged video is refused. `--skip-corrupt` (on `replay` and
+`annotate-video`, recordings only, needs PyAV) instead drops everything from the
+damaged picture to the next keyframe, stores a `capture_gaps` record for each such
+place and treats the first frame after it as unreliable. A file that is cut off, or
+damaged through its last packet, still fails.
+
+Only damage that FFmpeg reports can be handled, with or without the flag. In a test
+with overwritten bytes, a Matroska file lost 15 to 25 frames without any error, and
+both modes accepted it. An MPEG-TS file cut off early has no declared length, so the
+default accepts it; with the flag, it fails when the decoder marks the last picture
+as damaged, which it may not do if the cut falls between packets.

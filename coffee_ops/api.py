@@ -98,7 +98,7 @@ def create_server(config, database: str | Path, token: str, port: int = 8765) ->
                     if url.path.endswith("status"):
                         raw=current_status(store,camera)
                         # Exclude images, disk paths, detailed traces and exception strings.
-                        result={k:raw[k] for k in ["camera_id","as_of","tables","empty_tables","occupied_tables","table_utilization_percent","storage"]}
+                        result={k:raw[k] for k in ["camera_id","as_of","tables","empty_tables","occupied_tables","table_utilization_percent","uncertain_zones","uncertain_lines","storage"]}
                         health=raw["health"] or {}
                         result["health"]={k:health.get(k) for k in ["timestamp","status","processed_frames","last_capture_timestamp","reliable_frames","unreliable_frames","traffic_calibrated","runtime"]}
                     else:

@@ -25,6 +25,10 @@ checksums establish consistency, not trusted authorship. Run the detector under 
 appropriately restricted OS account; its worker process is a timeout boundary, not a
 security sandbox.
 
+POS import keeps an allowlist of order columns and discards the rest before writing
+(see SCHEMAS.md). It does not clean the export file itself, and SKU, order or terminal
+identifiers that carry personal data are kept as received.
+
 JPEG evidence capture defaults to off. When enabled, `evidence.retention_days` and
 `prune-evidence` remove only pipeline-generated JPEGs in the configured directory.
 Schedule this command with your approved OS scheduler. Source videos are never copied

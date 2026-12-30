@@ -28,9 +28,10 @@ def event_rows(store,run_id,camera_id,start):
 
 def frame_rows(store,run_id,camera_id,start):
     for obs in store.scan_run("observations",run_id,camera_id):
-        occupancy=store.get("occupancy",obs["_id"])
-        if occupancy is None:raise ValueError("Incomplete frame record")
+        occupancy=store.get("occupancy",obs["_id"]);frame=store.get("frames",obs["_id"])
+        if occupancy is None or frame is None:raise ValueError("Incomplete frame record")
         yield {"frame":occupancy["frame"],"seconds":(utc(obs["timestamp"])-start).total_seconds(),
+            "reliable":frame["reliable"],
             "detections":[{"class_id":t["class_id"],"bbox":t["bbox"],"confidence":t["confidence"],"track_id":t["track_id"]}
                           for t in obs["tracks"] if not t["missed"]],"tables":occupancy["tables"]}
 

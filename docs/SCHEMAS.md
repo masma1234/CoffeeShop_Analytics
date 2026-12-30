@@ -52,12 +52,24 @@ CSV headers or JSON list entries:
 ```
 
 `revision` defaults to 1. `channel` and `terminal_id` are optional. All other fields
-shown are required. Positive integer quantities only. Allowed states: paid, pending,
+shown are required, except that `camera_id` and `zone_id` may both be absent when
+`pos.terminals` maps the `terminal_id`. With `pos.unmapped_sku: "quarantine"` a row
+with an unknown SKU goes to `pos_quarantine` and `import-pos` reports it as
+`quarantined_lines`. Positive integer quantities only. Allowed states: paid, pending,
 cancelled, refunded. SKU must map to a configured class. Repeated identical imports
 are no-ops; same line/revision with different content fails atomically. Increase
 revision to change payment state; order timestamp/SKU/quantity/camera/zone remain
 immutable. Corrections need a separate line. Latest revision wins even if received
 out of order. Partial refunds and financial amounts require a future financial ledger.
+
+`pos_raw` and `pos_quarantine` keep only these columns, matched by exact name:
+`order_id`, `line_id`, `timestamp`, `sku`, `quantity`, `payment_status`,
+`terminal_id`, `channel`, `price`, `unit_price`, `discount` and `tax`. Every other
+column is discarded before writing, and `import-pos` logs the discarded names, never
+their values. `camera_id`, `zone_id` and `revision` are still recorded on the order
+line. An allowed column that holds a list or an object is refused. Databases written
+before 30 December 2026 still hold complete source rows: nothing rewrites them, so
+delete and re-import such a database if the export had personal data.
 
 All timestamps are normalized to UTC with explicit offsets required. Daily reports
 group by order capture date, not import date. Refund revisions restate that date's
@@ -103,10 +115,18 @@ observations, occupancy, tracks, events, inventory and alerts. Conflicting repla
 fails instead of silently accepting a different interpretation under the same key.
 
 Record kinds: `runs`, `cameras`, `zones`, `class_catalog`, `model_versions`, `frames`,
-`observations`, `people_tracks`, `product_tracks`, `occupancy`, `occupancy_sessions`,
-`events`, `orders`, `reconciliations`, `inventory_movements`, `alerts`, `feedback`,
-`model_feedback`, `daily_aggregates`, `health`, `failures`, `evaluation_results`,
-`model_registry`. Allocation tables enforce one visual event per allocation and
+`observations`, `occupancy`, `occupancy_sessions`, `events`, `orders`, `pos_raw`,
+`pos_quarantine`, `reconciliations`, `inventory_movements`, `alerts`, `feedback`,
+`traffic_reviews`, `model_feedback`, `daily_aggregates`, `health`, `failures`,
+`capture_gaps`, `purges`, `evaluation_results`, `model_registry`.
+
+Each `observations` record holds every track of one frame once, including
+`age_seconds`, `assigned_table`, `zone` and `zone_entered_at`, plus
+`visible_product_ids`. `pos_raw` keeps only the allowlisted source columns under `payload` (see POS lines);
+`pos_quarantine` lists rows set aside for an unmapped SKU. `capture_gaps` records an
+interruption of capture: a lost live camera, or damaged video skipped with
+`--skip-corrupt`. A `frames` record lists `uncertain_zones` and
+`uncertain_lines` when a borderline person covers them. `purges` is the audit trail of `purge-frames`. Allocation tables enforce one visual event per allocation and
 one sold unit per track. Database history grows on disk; active tracking, decoder
 queue and runtime sample memory are bounded. Offline evaluation/export loads the
 selected dataset and is not intended as a bounded streaming service.
@@ -116,14 +136,25 @@ is older than 60 seconds. Health uses processing UTC, while observations use cap
 UTC. File POS health is a snapshot status; it cannot detect an external POS outage
 between imports. Failed imports create integration-unavailable alerts.
 
-Version 2 adds indexed `heads`/`order_heads` projections updated atomically with
-records. Migration rebuilds them from version 1 without changing history. A newer
-unknown schema is rejected. Reconciliation uses bounded 200-event transactions and
+Version 2 added indexed `heads`/`order_heads` projections updated atomically with
+records. Version 3 removes the second copy of each track (`people_tracks`,
+`product_tracks`): their fields move into `observations`. Opening a populated
+version 2 database with a writer first writes a full copy next to it, named
+`<database>.pre-v3-<time>-<id>.bak`, and refuses while a camera worker holds a lease.
+Allow free disk space for that copy; delete it when you no longer need it.
+A read-only reader cannot migrate. A newer unknown schema is rejected. Reconciliation uses bounded 200-event transactions and
 indexed candidates. Reports hold a consistent read snapshot during concurrent POS
 changes. Resolved alerts are filtered before pagination. Renewable camera leases
 exclude concurrent workers; expired owners cannot renew a replacement's lease.
 
 Use consistent SQLite backups; copying the file without its active WAL is unsafe.
-Automatic historical retention and distributed coordination are not implemented.
+Nothing is deleted automatically and no retention period is set.
+`purge-frames --before YYYY-MM-DD --backup NEW_FILE` removes `frames`,
+`observations` and `occupancy` records captured before that UTC day. It copies the
+database first, keeps events, POS data and daily aggregates, and appends a `purges`
+audit record. Afterwards, occupancy figures for purged days come from the stored
+daily aggregate; business reports mark purged days; new footage dated before the
+purge limit is refused; and the purged runs can only be
+exported from the backup. Distributed coordination is not implemented.
 Use local disk, one connection per thread/worker and separate camera IDs. Do not
 place the database on a network filesystem.

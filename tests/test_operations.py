@@ -218,7 +218,9 @@ class EventTests(unittest.TestCase):
         self.assertEqual(engine.update([t], 3, 3)[0], [])
 
     def test_exit_requires_prior_table_and_is_review_only(self):
-        engine = EventEngine(config(), "shop", "r")
+        enabled = config()
+        enabled.data["rules"]["possible_unpaid_exit"] = True  # off by default since 29 Dec 2026
+        engine = EventEngine(enabled, "shop", "r")
         engine.update([person(0)], 0, 0)
         engine.update([person(1)], 1, 1)
         exit_person = replace(person(2), bbox=(240, 20, 270, 80))

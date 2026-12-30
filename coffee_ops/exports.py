@@ -11,12 +11,17 @@ def export_predictions(store: SQLiteStore, run_id: str, camera_id: str, all_even
         if not run:
             raise ValueError("Unknown run/camera")
         start = utc(run["start"])
+        purged = store.purged_before()
+        if purged and start.date().isoformat() < purged:
+            raise ValueError(f"Per-frame records before {purged} were purged; export from the purge backup")
         frames, events, reconciliations = [], [], []
         for observation in store.scan_run("observations", run_id, camera_id):
             occupancy = store.get("occupancy", observation["_id"])
-            if occupancy is None:
+            frame = store.get("frames", observation["_id"])
+            if occupancy is None or frame is None:
                 raise ValueError("Incomplete frame record: occupancy missing")
             frames.append({"frame": occupancy["frame"], "seconds": (utc(observation["timestamp"])-start).total_seconds(),
+                           "reliable": frame["reliable"],
                            "detections": [{"class_id": t["class_id"], "bbox": t["bbox"], "confidence": t["confidence"], "track_id": t["track_id"]} for t in observation["tracks"] if not t["missed"]],
                            "tables": occupancy["tables"]})
         for event in store.scan_run("events", run_id, camera_id):

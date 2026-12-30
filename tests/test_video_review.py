@@ -106,6 +106,21 @@ class NativeVideoReviewTests(unittest.TestCase):
         self.assertIsNone(result["prepared_drinks"]);self.assertIsNone(result["confirmed_handovers"])
         self.assertEqual(len(json.loads((self.root/"output/detections.json").read_text())["frames"]),3)
 
+    def test_proposal_journals_are_capped_per_frame_and_over_the_run(self):
+        self.config.data["tracker"]["max_detections"]=2
+        document=json.loads(self.fixture.read_text())
+        for row in document["frames"]:
+            row["detections"]+=[{"class_id":1,"bbox":[90,10,100,20],"confidence":.01}]*5
+        self.fixture.write_text(json.dumps(document))
+        summary=self.review("capped",max_journal_frames=2)
+        journal=json.loads((self.root/"capped/detections.json").read_text())
+        self.assertEqual([len(f["detections"]) for f in journal["frames"]],[2,2])
+        self.assertEqual(journal["frames"][0]["detections"][0]["confidence"],.95)
+        self.assertTrue(journal["truncated"])
+        rows=[json.loads(line) for line in (self.root/"capped/frames.jsonl").read_text().splitlines()]
+        self.assertEqual([len(r["raw_detections"]) for r in rows],[2,2,0,0,0,0])
+        self.assertEqual(summary["proposal_journal"],{"frames":2,"max_frames":2,"max_per_frame":2,"truncated":True})
+
     def test_repeated_replay_deduplicates_event_ids_and_existing_outputs_are_protected(self):
         from coffee_ops.video_review import review_video
         self.review("first");self.review("second")

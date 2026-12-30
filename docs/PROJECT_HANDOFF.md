@@ -3,6 +3,30 @@
 Prepared 18 November 2026. The verification results below are dated 17 November;
 preparing or publishing this handoff is not a new model evaluation or test run.
 
+## 29 December 2026: footage-ready branch
+
+This section supersedes the 18 November text below where they differ.
+
+- Branch `fix/footage-ready-20261229`, created from `3f31343` on
+  `audit/deep-clean-20261115`. Pushed, not merged, no pull request.
+- Scope: the engineering list for processing real footage (tracker, traffic,
+  camera motion, split policy, POS, video decoding, detector, evaluation, storage,
+  training script, live mode). Details in
+  [implementation status](../IMPLEMENTATION_STATUS.md); measurements in
+  [the 29 December report](benchmarks/footage_readiness_20261229.md).
+- No cafe footage, labels or real POS export has been supplied. Nothing is cafe
+  accuracy. When footage arrives: confirm rights and retention, write a manifest
+  with file hashes, freeze the split by session, label independently with 20 %
+  double-labelled, run the pretrained baseline, then the session-level evaluation,
+  train only if the errors justify it, choose settings on validation, and run one
+  locked test.
+- An independent review of the branch found further gaps, fixed in `a834976` and
+  `a1deb2e`.
+- [run 52612137659](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52612137659) on `ee53a33`: the four test jobs passed; `image-security` failed on 13
+  HIGH matches and the missing LICENSE. The 13 are patched and the workflow now
+  installs `ffmpeg`. Current results: [release gates](../GITHUB_READINESS.md).
+- **Next step:** open a pull request or merge only if the owner asks.
+
 ## Start here
 
 Continue the existing **CoffeeShop_Analytics** Python computer-vision project.
@@ -104,7 +128,9 @@ The recommended Linux CPU build is **`Dockerfile.permissive`**, target
 Hugging Face Hub 2.4.0, Torch 2.13.0+cpu and Torchvision 0.28.0+cpu, without
 Ultralytics or THOP. The dated local image scan found zero vulnerabilities and
 generated a 94-component SBOM. Scanner/database timestamps and the exact image
-digest are in the verification report. This is point-in-time evidence.
+digest are in the verification report. This is point-in-time evidence. Since 29
+December the pin is Transformers 5.25.0 in a 48-distribution lock; see the
+section at the top.
 
 The original `Dockerfile` is a legacy YOLO compatibility image with the original
 62 HIGH/CRITICAL Debian matches. Do not describe its packages as fixed because

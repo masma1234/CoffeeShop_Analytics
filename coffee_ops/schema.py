@@ -67,6 +67,7 @@ class Observation:
     hits: int
     missed: bool
     quality: float
+    low_score: bool = False  # supported this frame only by a below-threshold proposal
 
     @property
     def center(self) -> tuple[float, float]:

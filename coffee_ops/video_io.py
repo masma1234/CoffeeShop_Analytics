@@ -24,7 +24,89 @@ def _put(output,item,stop):
         except queue.Full:continue
 
 
-def _decode_pts(source,output,stop):
+def decode_frames(container,stream,skip_corrupt=False):
+    """Yield (index, frame, seconds since first frame, gap) from real PTS; fail on a cut-off file.
+
+    Truncation is judged by demuxed packets: an edit list (stream-copied trim)
+    legitimately yields fewer frames than the file stores.
+
+    With skip_corrupt, a packet or frame the decoder reports as damaged starts a gap that
+    lasts to the next keyframe; `gap` is the reason on the first frame after it. A gap with
+    no frame after it ends the stream as (None, None, seconds, reason). Damage that runs to
+    the last packet is still a cut-off file. Damage the decoder does not report is invisible.
+    """
+    import av
+    previous,first,index,packets,interval,end=None,None,0,0,Fraction(0),Fraction(0)
+    gap,skipping,bad_tail=None,False,False
+    for packet in container.demux(stream):
+        frames,broken=[],False
+        if packet.size:
+            packets+=1
+            if packet.is_corrupt:
+                if not skip_corrupt:raise OSError("Truncated or corrupt video packet")
+                broken=True
+            else:
+                bad_tail=False
+                # A variable-rate recording may hold its last frame for seconds; the packet says how long.
+                if packet.pts is not None and packet.duration:end=max(end,(packet.pts+packet.duration)*packet.time_base)
+                if skipping and packet.is_keyframe:
+                    stream.codec_context.flush_buffers()  # drop whatever the skipped packets left behind
+                    skipping=False
+        if not broken:
+            # Skipped packets are still decoded: a tail that stays damaged must not pass as a gap.
+            try:frames=packet.decode()
+            except av.error.InvalidDataError:
+                if not skip_corrupt:raise
+                broken=True
+            else:
+                if skipping:frames=[]
+        if broken and not skipping:
+            # Frames already inside the decoder came from intact packets: keep them, then start clean.
+            # Anything shown at or after the damaged picture belongs to the gap.
+            try:frames=[f for f in stream.codec_context.decode(None)
+                        if packet.pts is None or f.pts is None or f.pts<packet.pts]
+            except av.error.InvalidDataError:pass
+            stream.codec_context.flush_buffers()
+        for frame in [*frames,None] if broken else frames:
+            if frame is None or skip_corrupt and frame.is_corrupt:
+                gap,skipping,bad_tail="damaged video skipped up to the next keyframe",True,True
+                break  # nothing decoded after a damaged picture is kept
+            position=source_position(frame,previous)
+            if first is None:
+                # Damage before the first good frame must not move the clock's origin.
+                first=stream.start_time*stream.time_base if gap and stream.start_time is not None else position
+            elif not gap:interval=position-previous
+            previous=position
+            yield index,frame,position-first,gap
+            index,gap=index+1,None
+    if bad_tail:raise OSError("Truncated or corrupt video: the damage runs to the end of the file")
+    if stream.frames>0:
+        if packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
+    else:
+        # Matroska and similar store a duration but no frame count.
+        declared=_declared_end(container,stream)
+        reached=None if previous is None else max(previous+interval,end)
+        if declared is not None and reached is not None and reached<declared-max(Fraction(1,2),5*interval):
+            raise OSError("Truncated video: ends before its declared duration")
+    if gap and first is not None and previous is not None:yield None,None,max(previous+interval,end)-first,gap
+
+
+def _declared_end(container,stream):
+    """Where the video should end, in seconds, or None when the file does not say."""
+    tag=stream.metadata.get("DURATION")  # Matroska per-stream "HH:MM:SS.fraction"
+    if tag:
+        try:
+            hours,minutes,seconds=tag.split(":")
+            return 3600*int(hours)+60*int(minutes)+Fraction(seconds)
+        except ValueError:
+            pass  # unreadable tag: fall back to the other durations
+    if stream.duration is not None:return (stream.duration+(stream.start_time or 0))*stream.time_base
+    # A container duration covers its longest stream, so trust it only for video alone.
+    if container.duration and len(container.streams)==1:return Fraction(container.duration,1000000)
+    return None
+
+
+def _decode_pts(source,output,stop,skip_corrupt=False):
     try:
         import av
         with av.open(source,timeout=15) as container:
@@ -33,14 +115,13 @@ def _decode_pts(source,output,stop):
             _put(output,("metadata",{"width":stream.width,"height":stream.height,
                 "rate":str(stream.average_rate or Fraction(25)),"time_base":str(stream.time_base),
                 "declared_frames":stream.frames,"declared_duration_seconds":float(stream.duration*stream.time_base) if stream.duration is not None else None}),stop)
-            previous,first,count=None,None,0
-            for index,frame in enumerate(container.decode(stream)):
+            count=0
+            for index,frame,offset,gap in decode_frames(container,stream,skip_corrupt):
                 if stop.is_set():return
-                position=source_position(frame,previous)
-                if first is None:first=position
-                previous=position;count+=1
-                _put(output,("frame",(index,frame.pts,str(frame.time_base),position-first,frame.to_ndarray(format="bgr24"))),stop)
-            if stream.frames>0 and count<stream.frames:raise OSError("Truncated video: decoded fewer frames than declared")
+                if gap:_put(output,("gap",(offset,gap)),stop)
+                if frame is None:continue
+                count+=1
+                _put(output,("frame",(index,frame.pts,str(frame.time_base),offset,frame.to_ndarray(format="bgr24"))),stop)
             _put(output,("eof",count),stop)
     except Exception as exc:_put(output,("error",f"{type(exc).__name__}: {exc}"),stop)
 
@@ -77,11 +158,12 @@ def _close_process(process,queues,stop):
 
 
 class PTSVideoInput:
-    def __init__(self,source,timeout=15):
+    def __init__(self,source,timeout=15,skip_corrupt=False):
         if not Path(source).is_file():raise FileNotFoundError(source)
         ctx=mp.get_context("spawn");self.queue=ctx.Queue(maxsize=2);self.stop=ctx.Event()
         self.timeout=timeout;self.metadata={};self.closed=False
-        self.process=ctx.Process(target=_decode_pts,args=(str(source),self.queue,self.stop),daemon=True)
+        self.gaps=[]  # (seconds, reason) received and not yet taken by the consumer
+        self.process=ctx.Process(target=_decode_pts,args=(str(source),self.queue,self.stop,skip_corrupt),daemon=True)
         self.process.start()
 
     def __iter__(self):
@@ -90,6 +172,7 @@ class PTSVideoInput:
             except queue.Empty as exc:raise TimeoutError("PTS decoder read deadline exceeded") from exc
             if kind=="error":raise OSError(data)
             if kind=="metadata":self.metadata=data
+            elif kind=="gap":self.gaps.append(data)
             elif kind=="frame":yield data
             elif kind=="eof":
                 if not data:raise ValueError("Input contains no decoded frames")

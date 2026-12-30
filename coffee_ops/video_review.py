@@ -17,12 +17,15 @@ from .detector import FixtureDetector,YOLODetector
 from .pipeline import Pipeline
 from .resources import ResourceMonitor
 from .review_exports import DetectionJournal,event_rows,frame_rows,stream_json
+from .review_labels import MAX_REVIEW_FRAMES
 from .schema import Detection,file_hash,stamp,utc
 from .storage import SQLiteStore
 from .video_io import PTSVideoInput,PTSVideoWriter
 from .video_overlay import render
 
 ROOT=Path(__file__).resolve().parents[1]
+# F1-optimal on the public calibration split (16 Nov 2026), not on cafe footage.
+MEASURED_THRESHOLDS={"person":.55,"bottle":.45,"cup":.55}
 REVISION="5650961749fa93567c0d46fc7f43ea4f9e914107"
 FAILURE_CAUSES=["detector_miss","detector_false_positive","tracking_lost_or_switched","camera_occlusion",
     "incorrect_zone_geometry","incorrect_temporal_rule","event_deduplication_failure","genuinely_unobservable","annotation_ambiguity"]
@@ -32,10 +35,10 @@ def write_json(path,value):
     with Path(path).open("x",encoding="utf-8") as f:json.dump(value,f,indent=2,allow_nan=False)
 
 
-def probe_video(source):
+def probe_video(source,skip_corrupt=False):
     if importlib.util.find_spec("av") is None:
         raise ImportError("Install requirements-video.txt in the isolated video/training environment (PyAV required)")
-    reader=PTSVideoInput(source)
+    reader=PTSVideoInput(source,skip_corrupt=skip_corrupt)
     try:
         first=next(iter(reader))
         return {**reader.metadata,"first_pts":first[1],"first_time_base":first[2],
@@ -43,7 +46,9 @@ def probe_video(source):
     finally:reader.close()
 
 
-def prepare_video(source,directory,model_directory=None,device="cpu"):
+def prepare_video(source,directory,model_directory=None,device="cpu",thresholds="measured"):
+    if thresholds not in {"measured","uniform"}:raise ValueError("thresholds must be measured or uniform")
+    values=MEASURED_THRESHOLDS if thresholds=="measured" else {name:.25 for name in MEASURED_THRESHOLDS}
     destination=Path(directory).resolve()
     if destination.exists():raise FileExistsError("Choose a new video-configuration directory")
     model=Path(model_directory).resolve() if model_directory else ROOT/"var/model-benchmark/huggingface/hub/models--PekingU--rtdetr_v2_r18vd/snapshots"/REVISION
@@ -55,12 +60,14 @@ def prepare_video(source,directory,model_directory=None,device="cpu"):
     cfg=copy.deepcopy(Config.load(ROOT/"config/example.json").data)
     product_names={"cup","bottle","donut","cake"}
     cfg["classes"]=[{"id":int(i),"name":name,"kind":"person" if name=="person" else "product" if name in product_names else "other",
-        "enabled":name=="person" or name in product_names,"threshold":.25} for i,name in sorted(model_config["id2label"].items(),key=lambda p:int(p[0]))]
-    camera=cfg["cameras"][0];camera.update(id="video",width=info["width"],height=info["height"],zones=[],crossing_lines=[],thresholds={})
+        "enabled":name=="person" or name in product_names,"threshold":values.get(name,.25)} for i,name in sorted(model_config["id2label"].items(),key=lambda p:int(p[0]))]
+    camera=cfg["cameras"][0];camera.update(id="video",width=info["width"],height=info["height"],zones=[],crossing_lines=[],
+        thresholds={str(c["id"]):c["threshold"] for c in cfg["classes"] if c["name"] in values})
     digest=file_hash(str(model/"model.safetensors"));version="rtdetr-v2-"+digest[:12]
     cfg["model"].update(backend="rtdetr_v2",version=version,weights=str(model/"model.safetensors"),
         metadata=str(destination/"model_metadata.json"),checkpoint_directory=str(model),device=device,image_size=512,half=device.startswith("cuda"))
     cfg["pos"].update(mode="camera_only",sku_classes={})
+    cfg["tracker"].update(max_distance_pixels=max(20,round(info["width"]*.05)),max_speed_widths_per_second=.5)
     cfg["rules"]["authorized_product_zones"]={};cfg["rules"]["movement_seconds"]=.5;cfg["rules"]["low_confidence"]=.15
     cfg["rules"]["product_evidence"]={"interaction_distance_pixels":max(20,round(info["width"]*.12)),
         "movement_pixels":max(3,round(info["width"]*.006)),"minimum_interaction_seconds":.3,"max_gap_seconds":.5}
@@ -77,21 +84,26 @@ def prepare_video(source,directory,model_directory=None,device="cpu"):
         "notice":"Generic COCO classes; donuts/cakes do not cover every pastry or product"}
     destination.mkdir(parents=True,exist_ok=False)
     write_json(destination/"config.json",cfg);write_json(destination/"model_metadata.json",metadata)
-    write_json(destination/"video_info.json",{**info,"source_sha256":file_hash(str(source)),"source_name":source.name,
+    write_json(destination/"video_info.json",{**info,"source_sha256":file_hash(str(source)),"source_name":source.name,"threshold_policy":thresholds,
         "calibration_status":"UNCONFIGURED: edit camera zones and crossing_lines; no invented scene geometry"})
     return {"config":str(destination/"config.json"),"model":metadata,"video":info,
         "next":"Edit zones/calibration, then annotate-video using the generated config"}
 
 
 def review_video(config,source,directory,camera_id,run_id,start,*,database=None,sample_every=None,
-                 max_frames=None,fixture=None,event_labels=None,export_frames_every=None):
+                 max_frames=None,fixture=None,event_labels=None,export_frames_every=None,max_export_frames=100,
+                 max_journal_frames=100000,skip_corrupt=False):
     destination=Path(directory).resolve();source=Path(source).resolve();capture_start=utc(start)
     if destination.exists():raise FileExistsError("Output directory exists; preserve it and choose a new directory")
     camera=config.camera(camera_id);sampling=sample_every if sample_every is not None else camera["sample_every"]
     if type(sampling) is not int or sampling<1:raise ValueError("sample-every must be a positive integer")
     if max_frames is not None and (type(max_frames) is not int or max_frames<1):raise ValueError("max-frames must be positive")
     if export_frames_every is not None:number(export_frames_every,"frame export interval",.001)
-    info=probe_video(source)
+    if type(max_export_frames) is not int or not 1<=max_export_frames<=MAX_REVIEW_FRAMES:
+        raise ValueError(f"max-export-frames must be 1..{MAX_REVIEW_FRAMES}")
+    if type(max_journal_frames) is not int or max_journal_frames<1:raise ValueError("max-journal-frames must be positive")
+    journal_limit=config.data["tracker"]["max_detections"];journal_frames=0;journal_truncated=False
+    info=probe_video(source,skip_corrupt)
     if (info["width"],info["height"])!=(camera["width"],camera["height"]):raise ValueError("Video dimensions differ from calibration; prepare/recalibrate this video")
     identity=file_hash(str(source));source_stat=source.stat()
     labels_document=None
@@ -107,7 +119,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
     destination.mkdir(parents=True,exist_ok=False)
     write_json(destination/"run_manifest.json",{"source_sha256":identity,"source_name":source.name,"video":info,
         "camera_id":camera_id,"run_id":run_id,"capture_start":stamp(capture_start),"config_hash":config.digest,
-        "config":config.data,"config_root":str(config.root),"sample_every":sampling,
+        "config":config.data,"config_root":str(config.root),"sample_every":sampling,"skip_corrupt":skip_corrupt,
         "scope":"synthetic fixture, not model accuracy" if fixture else "unlabeled local model inference unless independent labels supplied"})
     monitor=ResourceMonitor();monitor.start()
     store=reader=writer=detector=pipeline=raw_journal=None
@@ -128,12 +140,13 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
         with store.camera_lease(camera_id,run_id,max(60,config.data["model"]["inference_timeout_seconds"]+30)) as owner:
             pipeline=Pipeline(config,store,camera_id,run_id,start,identity,metadata)
             pipeline.health("running")
-            reader=PTSVideoInput(source)
+            reader=PTSVideoInput(source,skip_corrupt=skip_corrupt)
             writer=PTSVideoWriter(destination/"annotated.mp4",camera["width"],camera["height"],info["rate"])
             with (destination/"frames.jsonl").open("x",encoding="utf-8") as journal:
                 for index,pts,time_base,offset,image in reader:
                     frame_started=time.perf_counter();last_offset=offset;decoded+=1
                     store.renew_lease(camera_id,owner,max(60,config.data["model"]["inference_timeout_seconds"]+30))
+                    while reader.gaps:pipeline.record_gap(float(reader.gaps[0][0]),reader.gaps.pop(0)[1])
                     sampled=index%sampling==0;detections=[]
                     proposals: list[Detection] = []
                     if sampled:
@@ -141,10 +154,15 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                         detector_ms=(time.perf_counter()-detection_started)*1000
                         proposals=getattr(detector,"last_raw_detections",detections)
                         last_result=pipeline.process(index,float(offset),detections,image=image)
+                        detections=config.filter(detections,camera_id)  # journal and overlay show accepted boxes
+                        # Bound the proposal journals: the strongest boxes of each frame, for a limited number of frames.
+                        proposals=sorted(proposals,key=lambda d:d.confidence,reverse=True)[:journal_limit]
+                        if journal_frames<max_journal_frames:journal_frames+=1
+                        else:proposals=[];journal_truncated=True
                         pipeline.stage_latencies["detection"].append(detector_ms)
                         processed+=1
                         frame_record={"frame":index,"seconds":float(offset),"detections":[asdict(d) for d in proposals]}
-                        raw_journal.append(frame_record)
+                        if not journal_truncated:raw_journal.append(frame_record)
                         for event in last_result["events"]:
                             exported_event={**event,"seconds":(utc(event["timestamp"])-capture_start).total_seconds()}
                             event_counts[event["kind"]]+=1;recent.append(exported_event)
@@ -158,7 +176,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                         "raw_detections":[asdict(d) for d in proposals],"accepted_detections":[asdict(d) for d in detections],"tracks":last_result.get("tracks",[]) if sampled else [],
                         "events":[e["event_id"] for e in last_result.get("events",[])] if sampled else []}
                     journal.write(json.dumps(row,allow_nan=False)+"\n")
-                    if export_frames_every is not None and sampled and float(offset)>=next_export and sample_count<100:
+                    if export_frames_every is not None and sampled and float(offset)>=next_export and sample_count<max_export_frames:
                         import cv2
                         frames_dir=destination/"annotation_frames";frames_dir.mkdir(exist_ok=True)
                         image_name=f"frame-{index:08d}.jpg"
@@ -168,7 +186,9 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
                             "image_sha256":file_hash(str(frames_dir/image_name))})
                         next_export=float(offset)+export_frames_every;sample_count+=1
                     if max_frames is not None and decoded>=max_frames:break
+            while reader.gaps:pipeline.record_gap(float(reader.gaps[0][0]),reader.gaps.pop(0)[1])
             writer.close();complete=True
+            raw_journal.metadata["truncated"]=journal_truncated
             raw_journal.close(complete=True)
             health=pipeline.health("completed")
             with store.snapshot():
@@ -232,6 +252,8 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
             "decoded_frames":decoded,"inferred_frames":processed,"sample_every":sampling,"wall_seconds":elapsed,
             "processed_inference_fps":processed/elapsed if elapsed else None,"decoded_output_fps":decoded/elapsed if elapsed else None,
             "processed_media_span_seconds":float(last_offset),"source_video":info,"source_sha256":identity,
+            "proposal_journal":{"frames":journal_frames,"max_frames":max_journal_frames,"max_per_frame":journal_limit,
+                "truncated":journal_truncated},
             "outputs_directory":str(destination),"database":str(database or config.path(config.data["storage"]["path"])),
             "event_counts_by_kind":dict(counts),"prepared_drinks":None,"confirmed_handovers":None,"customer_pickups":None,
             "semantic_notice":"Detector/zone motion supports visible transitions and advisory candidates, not validated preparation completion, transfer, customer role or paid sales.",

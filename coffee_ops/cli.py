@@ -40,12 +40,19 @@ def parser() -> argparse.ArgumentParser:
     replay.add_argument("--source", required=True)
     replay.add_argument("--camera", required=True)
     replay.add_argument("--run-id", required=True)
-    replay.add_argument("--start", required=True, help="UTC/offset-aware capture start timestamp")
+    replay.add_argument("--start", help="UTC/offset-aware capture start; recordings only, live uses the clock")
     replay.add_argument("--fixture-detections", help="Explicit synthetic logic test adapter")
-    replay.add_argument("--live", action="store_true")
+    replay.add_argument("--live", action="store_true", help="Camera or stream input; not validated on a real camera")
+    replay.add_argument("--reconnect-attempts", type=int, default=10, help="Consecutive live reconnect attempts before stopping")
     replay.add_argument("--max-frames", type=int)
+    replay.add_argument("--skip-corrupt", action="store_true",
+                        help="Recordings only: skip damaged video and record each gap instead of refusing the file")
     sub.add_parser("validate-config")
     sub.add_parser("doctor")
+    size = sub.add_parser("check-camera", help="Expected detector-input pixels per cup; warns when too small")
+    size.add_argument("--camera", required=True)
+    size.add_argument("--view-width-cm", type=float, required=True, help="Real width covered by the frame")
+    size.add_argument("--cup-cm", type=float, default=8)
     api = sub.add_parser("serve", help="Authenticated read-only API, bound to 127.0.0.1")
     api.add_argument("--port", type=int, default=8765)
     prepare = sub.add_parser("prepare-video", help="Inspect local PTS and generate an exact RT-DETR config; downloads nothing")
@@ -53,6 +60,8 @@ def parser() -> argparse.ArgumentParser:
     prepare.add_argument("--directory", required=True)
     prepare.add_argument("--model-dir")
     prepare.add_argument("--device", default="cpu")
+    prepare.add_argument("--thresholds", choices=["measured", "uniform"], default="measured",
+                         help="measured: public-calibration values for person/bottle/cup; uniform: 0.25")
     video = sub.add_parser("annotate-video", help="Local PTS-preserving MP4, event exports and processing summary")
     video.add_argument("--source", required=True)
     video.add_argument("--directory", required=True)
@@ -60,10 +69,14 @@ def parser() -> argparse.ArgumentParser:
     video.add_argument("--run-id", required=True)
     video.add_argument("--start", required=True)
     video.add_argument("--sample-every", type=int)
+    video.add_argument("--skip-corrupt", action="store_true",
+                       help="Skip damaged video and record each gap instead of refusing the file")
     video.add_argument("--max-frames", type=int)
     video.add_argument("--fixture-detections", help="Explicit synthetic test adapter; never a model fallback")
     video.add_argument("--event-labels")
-    video.add_argument("--export-frames-every", type=float, help="Optional annotation JPEG interval, at most 100 frames")
+    video.add_argument("--export-frames-every", type=float, help="Optional annotation JPEG interval")
+    video.add_argument("--max-export-frames", type=int, default=100, help="Annotation JPEG cap, up to 10000")
+    video.add_argument("--max-journal-frames", type=int, default=100000, help="Inferred frames whose raw proposals are journaled")
     frame_eval = sub.add_parser("evaluate-video-frames", help="Evaluate reviewed YOLO labels for exported review frames")
     frame_eval.add_argument("--review-directory", required=True)
     frame_eval.add_argument("--labels-dir", required=True)
@@ -120,6 +133,12 @@ def parser() -> argparse.ArgumentParser:
     model_eval = sub.add_parser("evaluate-model")
     model_eval.add_argument("--data", required=True)
     model_eval.add_argument("--split", choices=["val", "test"], default="test")
+    model_eval.add_argument("--camera", help="Camera whose class thresholds apply; default first")
+    pilot = sub.add_parser("pilot-evaluate", help="Pooled evaluation of many labelled sessions")
+    pilot.add_argument("--manifest", required=True)
+    pilot.add_argument("--output", dest="directory", required=True, help="New report directory")
+    pilot.add_argument("--bootstrap", type=int, default=1000)
+    pilot.add_argument("--seed", type=int, default=42)
     extract = sub.add_parser("extract-frames")
     extract.add_argument("--video", required=True)
     extract.add_argument("--directory", required=True)
@@ -131,6 +150,9 @@ def parser() -> argparse.ArgumentParser:
     split.add_argument("--manifest", required=True)
     split.add_argument("--seed", default="42")
     sub.add_parser("prune-evidence")
+    purge = sub.add_parser("purge-frames", help="Back up, then delete per-frame records before a UTC day; keeps events, POS and aggregates")
+    purge.add_argument("--before", required=True, help="First UTC day to keep, YYYY-MM-DD; there is no default retention period")
+    purge.add_argument("--backup", required=True, help="New file for the verified database copy taken before deleting")
     promote = sub.add_parser("promote")
     promote.add_argument("--evaluation", required=True)
     promote.add_argument("--dataset-audit", required=True)
@@ -151,6 +173,17 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
     if cmd == "doctor":
         from .health import backend_health
         return backend_health()
+    if cmd == "check-camera":
+        from .tiles import object_pixels
+        report = object_pixels(config, args.camera, args.view_width_cm, args.cup_cm)
+        for warning in report["warnings"]:
+            logging.getLogger("coffee_ops").warning(warning)
+        return report
+    if cmd == "pilot-evaluate":
+        from .pilot_evaluation import evaluate_sessions
+        report = evaluate_sessions(config, args.manifest, args.directory, args.bootstrap, args.seed)
+        return {"report": str(Path(args.directory) / "report.json"), "sessions": len(report["sessions"]),
+                "pooled": report["pooled"], "limitations": report["limitations"]}
     if cmd == "serve":
         import os
         from .api import serve
@@ -158,12 +191,14 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
                      os.environ.get("COFFEE_OPS_API_TOKEN",""),args.port)
     if cmd == "prepare-video":
         from .video_review import prepare_video
-        return prepare_video(args.source,args.directory,args.model_dir,args.device)
+        return prepare_video(args.source,args.directory,args.model_dir,args.device,args.thresholds)
     if cmd == "annotate-video":
         from .video_review import review_video
         return review_video(config,args.source,args.directory,args.camera,args.run_id,args.start,
             database=args.db,sample_every=args.sample_every,max_frames=args.max_frames,
-            fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every)
+            fixture=args.fixture_detections,event_labels=args.event_labels,export_frames_every=args.export_frames_every,
+            max_export_frames=args.max_export_frames,max_journal_frames=args.max_journal_frames,
+            skip_corrupt=args.skip_corrupt)
     if cmd == "evaluate-video-frames":
         from .review_labels import evaluate_review_frames
         return evaluate_review_frames(args.review_directory,args.labels_dir,args.classes,args.labels_reviewed)
@@ -193,7 +228,16 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         from .detector import FixtureDetector, YOLODetector
         from .runtime import replay
         config.camera(args.camera)
-        utc(args.start)
+        if args.live and args.skip_corrupt:
+            raise ValueError("--skip-corrupt applies to recordings only")
+        if args.live and args.start:
+            raise ValueError("Live mode takes time from the clock; omit --start")
+        if not args.live and not args.start:
+            raise ValueError("Recorded video needs --start")
+        if args.start:
+            utc(args.start)
+        if args.reconnect_attempts < 0:
+            raise ValueError("reconnect-attempts must be 0 or more")
         if args.max_frames is not None and args.max_frames < 1:
             raise ValueError("max-frames must be positive")
         if not args.live and not Path(args.source).is_file():
@@ -204,7 +248,8 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
             if args.fixture_detections:
                 metadata["fixture_sha256"] = file_hash(args.fixture_detections)
             source = int(args.source) if args.live and args.source.isdecimal() else args.source
-            return replay(config, store, detector, source, args.camera, args.run_id, args.start, metadata, args.live, args.max_frames)
+            return replay(config, store, detector, source, args.camera, args.run_id, args.start, metadata, args.live,
+                          args.max_frames, args.reconnect_attempts)
         finally:
             detector.close()
     if cmd == "import-pos":
@@ -212,10 +257,15 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         if config.data["pos"]["mode"] == "camera_only":
             raise ValueError("POS import disabled in camera-only mode")
         adapter = MockPOSAdapter(read_json(args.file)) if config.data["pos"]["mode"] == "mock" else FilePOSAdapter(args.file)
-        return {"imported_lines": import_orders(store, adapter, config.data["pos"])}
+        quarantined: list = []
+        imported = import_orders(store, adapter, config.data["pos"], quarantined)
+        return {"imported_lines": imported, "quarantined_lines": len(quarantined)}
     if cmd == "reconcile":
         from .reconciliation import reconcile
         return reconcile(store, config.data["pos"])
+    if cmd == "purge-frames":
+        from .reporting import purge_frames
+        return purge_frames(store, args.before, args.backup)
     if cmd == "report":
         from .reporting import daily_report
         return daily_report(store, args.date)
@@ -255,7 +305,7 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
         return {"records": count, "file": args.file, "purpose": "Human review and labeling queue; not automatic training labels"}
     if cmd in {"evaluate", "evaluate-model"}:
         from .evaluation import evaluate, model_evaluate
-        result = evaluate(read_json(args.truth), read_json(args.predictions)) if cmd == "evaluate" else model_evaluate(config, args.data, args.split)
+        result = evaluate(read_json(args.truth), read_json(args.predictions)) if cmd == "evaluate" else model_evaluate(config, args.data, args.split, args.camera)
         if cmd == "evaluate":
             result.update({"ground_truth_sha256": file_hash(args.truth), "predictions_sha256": file_hash(args.predictions)})
             truth = read_json(args.truth)
@@ -293,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileExistsError(f"Output artifact already exists: {output}")
             output.parent.mkdir(parents=True, exist_ok=True)
         config = Config.load(args.config)
-        pure_commands = {"doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
+        pure_commands = {"pilot-evaluate", "check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames"}
         if args.command not in pure_commands:
             store = SQLiteStore(args.db or config.path(config.data["storage"]["path"]))
         result = dispatch(args, config, store)

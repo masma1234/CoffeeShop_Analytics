@@ -1,8 +1,8 @@
 # Python 3.13, Wolfi/glibc, RT-DETR profile. Base pinned for Linux amd64.
-FROM cgr.dev/chainguard/wolfi-base@sha256:fa63d07ad857b4fb4dacb80f3f269116d24e3f27f9ce41feed5c0f617afcaf7e AS runtime-base
+FROM cgr.dev/chainguard/wolfi-base@sha256:219f9c5cd1ecea53a219a1426dfb3da9df0fc42a9fafabe6e27a7cd9d8c1f233 AS runtime-base
 USER root
 RUN for attempt in 1 2 3; do \
-      apk add --no-cache python-3.13=3.13.18_git20261115-r1 libstdc++=16.2.0-r4 libgomp=16.2.0-r4 && exit 0; \
+      apk add --no-cache python-3.13=3.13.18_git20261228-r0 libstdc++=16.2.0-r5 libgomp=16.2.0-r5 && exit 0; \
     done; exit 1
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=/tmp/huggingface \
@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
 WORKDIR /app
 
 FROM runtime-base AS dependencies
-RUN apk add --no-cache py3.13-pip=26.2.2-r3 \
+RUN apk add --no-cache py3.13-pip=26.3.1-r0 \
     && /usr/bin/python3.13 -m venv --without-pip /opt/venv
 COPY requirements-lock-permissive-linux.txt ./
 RUN /usr/bin/python3.13 -m pip --python /opt/venv/bin/python install --require-hashes -r requirements-lock-permissive-linux.txt \
@@ -31,6 +31,8 @@ USER 10001:10001
 CMD ["python", "-m", "coffee_ops", "validate-config"]
 
 FROM dependencies AS test
+# Test-only: the CCTV-style clip tests build their input with the ffmpeg program.
+RUN apk add --no-cache ffmpeg-9.1=9.1-r1
 COPY requirements-dev.txt ./
 RUN /usr/bin/python3.13 -m pip --python /opt/venv/bin/python install pip==26.3 -r requirements-dev.txt \
     && /usr/bin/python3.13 -m pip --python /opt/venv/bin/python check

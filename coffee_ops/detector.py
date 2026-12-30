@@ -12,6 +12,7 @@ from typing import Any, Callable, Protocol, cast
 from .config import Config
 from .detector_startup import StartupDeadline
 from .schema import Detection, file_hash
+from .tiles import merge
 
 
 class Detector(Protocol):
@@ -109,7 +110,7 @@ def _validate_rtdetr_checkpoint(directory: str, weights: str, names: dict[int, s
 
 
 def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, enabled: set,
-                   device: str, threshold: float, acceptance: dict, image_size: int, half: bool) -> None:
+                   device: str, threshold: float, image_size: int, half: bool) -> None:
     try:
         import os
         import sys
@@ -154,8 +155,8 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
                 x1,y1,x2,y2=b
                 box=(max(0.,min(width,x1)),max(0.,min(height,y1)),max(0.,min(width,x2)),max(0.,min(height,y2)))
                 if box[2]>box[0] and box[3]>box[1]:detections.append(Detection(int(c),box,float(s)))
-            accepted=[d for d in detections if d.confidence>=acceptance[d.class_id]]
-            connection.send(("ok",{"detections":accepted,"proposals":detections,"proposal_confidence_floor":.001,"gpu_peak_allocated_bytes":
+            reported=[d for d in detections if d.confidence>=threshold]
+            connection.send(("ok",{"detections":reported,"proposals":detections,"proposal_confidence_floor":.001,"gpu_peak_allocated_bytes":
                 torch.cuda.max_memory_allocated(device) if device.startswith("cuda") else None}))
     except Exception as exc:
         connection.send(("error",f"{type(exc).__name__}: {exc}"))
@@ -164,31 +165,34 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
 
 class YOLODetector:
     """Historical public name; preserves the worker protocol for configured backends."""
-    def __init__(self, config: Config, camera_id: str):
+    # How long an idle worker may take to exit on request before it is terminated.
+    close_timeout_seconds: float = 2
+
+    def __init__(self, config: Config, camera_id: str, proposal_floor: float | None = None):
         self.metadata = validate_metadata(config)
         cfg = config.data["model"]
         self.timeout = cfg["inference_timeout_seconds"]
         self.last_model_metrics: dict[str, Any] = {}
         self.last_raw_detections: list[Detection] = []
         self._idle = False
+        camera = config.camera(camera_id)
+        self.regions = [tuple(crop) for crop in camera.get("crops", [])]
+        self.size = (camera["width"], camera["height"])
         ctx = mp.get_context("spawn")
         self.connection, child = ctx.Pipe()
-        thresholds = list(config.camera(camera_id).get("thresholds", {}).values())
-        thresholds += [c["threshold"] for c in config.catalog.values() if c["enabled"]]
-        # Keep lower-confidence proposals available for uncertainty handling;
-        # per-class acceptance remains in Config.filter.
-        thresholds.append(config.data["rules"]["low_confidence"] * 0.5)
+        # Both backends report every proposal at or above this floor. Acceptance,
+        # doubt and second-pass association are decided by the pipeline.
+        floor = config.proposal_floor(camera_id) if proposal_floor is None else proposal_floor
         names={cid:c["name"] for cid,c in config.catalog.items()}
         arguments: tuple[Any, ...]
         target: Callable[..., None]
         if cfg.get("backend","yolo")=="rtdetr_v2":
             arguments=(child,str(config.path(cfg["checkpoint_directory"])),str(config.path(cfg["weights"])),names,
-                       {cid for cid,c in config.catalog.items() if c["enabled"]},cfg["device"],
-                       min(thresholds,default=.25),{cid:config.camera(camera_id).get("thresholds",{}).get(str(cid),c["threshold"]) for cid,c in config.catalog.items()},
+                       {cid for cid,c in config.catalog.items() if c["enabled"]},cfg["device"],floor,
                        cfg.get("image_size",512),cfg.get("half",False))
             target=_rtdetr_worker
         else:
-            arguments=(child,str(config.path(cfg["weights"])),names,cfg["device"],min(thresholds,default=.25),
+            arguments=(child,str(config.path(cfg["weights"])),names,cfg["device"],floor,
                        cfg.get("image_size",640),cfg.get("half",False))
             target=_worker
         self.process = ctx.Process(target=target,args=arguments,daemon=True)
@@ -218,6 +222,23 @@ class YOLODetector:
         return payload
 
     def detect(self, frame: Any, frame_index: int) -> list[Detection]:
+        if not getattr(self, "regions", None):
+            return self._infer(frame, frame_index)
+        started = time.perf_counter()
+        width, height = self.size
+        if frame.shape[:2] != (height, width):
+            raise ValueError("Frame dimensions differ from calibrated crops")
+        passes, raw = [], []
+        for x1, y1, x2, y2 in [(0, 0, width, height), *self.regions]:
+            accepted = self._infer(frame[y1:y2, x1:x2], frame_index)
+            passes.append(((x1, y1, x2, y2), accepted))
+            raw.append(((x1, y1, x2, y2), self.last_raw_detections))
+        self.last_raw_detections = merge(raw, width, height)
+        self.last_model_metrics = {**self.last_model_metrics, "inference_passes": len(passes),
+                                   "inference_ms": (time.perf_counter() - started) * 1000}
+        return merge(passes, width, height)
+
+    def _infer(self, frame: Any, frame_index: int) -> list[Detection]:
         self._idle = False
         deadline = time.monotonic()+self.timeout
         sent = threading.Event()
@@ -262,8 +283,8 @@ class YOLODetector:
                 except (OSError, EOFError, ValueError):
                     pass
                 # Windows ML-library finalization can take about one second.
-                # Keep the total close budget at three seconds, including force.
-                self.process.join(timeout=2)
+                # By default the whole close, including force, stays within three seconds.
+                self.process.join(timeout=self.close_timeout_seconds)
             if self.process.is_alive():
                 self.process.terminate()
             self.process.join(timeout=1)

@@ -3,6 +3,28 @@
 Audit started 2026-11-12. Report generated 2026-11-12T22:42:15.821075+00:00. This is a scope and validation
 record; the [README](README.md) is the authoritative overview and setup guide.
 
+## 29 December 2026: footage-ready branch
+
+Branch `fix/footage-ready-20261229`, pushed, not merged. This section supersedes the dated
+material below where they differ. No cafe accuracy has been measured.
+
+| Area | Now | Boundary |
+|---|---|---|
+| Tracking and traffic | Velocity random-walk filter, speed-derived gate, bridging of short missed detections, low-score second pass | Simulation and fixtures only |
+| Camera motion | Comparison with a fixed reference, people masked, `unknown` separate from `still` | Fixtures and generated images |
+| Detector | Person doubt limited to tables, counter and pickup zones and door lines, optional counter crops, pixels-per-cup check; `evaluate-model` uses the configured backend | 16 px cup target is a design estimate |
+| Evaluation | `pilot-evaluate`: detection, tracking, events, counts, session-resampled intervals | Waiting for labelled cafe sessions |
+| POS | Terminal mapping, quarantine, allowlisted source columns kept, others discarded | Synthetic exports only; no real till |
+| Video | Real presentation timestamps, stream-copied trims accepted | Needs PyAV; the CPU-only profile assumes a constant frame rate and rejects trims |
+| Storage | Schema 3 without duplicate tracks, backed-up and audited purge, bounded journals | No retention period chosen |
+| Training | `scripts/train_rtdetr.py` with resume and run manifest | Smoke run only |
+| Live | Clock timestamps, bounded reconnect, recorded gaps | Fake camera only; unvalidated |
+| CUDA | Hash-locked profile without Ultralytics | 30-image parity passes under the owner's rule: IoU 0.99 or every edge within 0.5 px (one box). The first failure stays on record |
+
+Known limits: PyAV decoding does not apply rotation metadata, unlike OpenCV, so
+check the orientation of phone recordings. A camera that stays unreadable ends a
+live run with an error.
+
 17 November current status: all four Windows/Linux CPU/video profiles and the
 RT-DETR Linux profile passed nine checks each. The rebuilt RT-DETR image passed
 native/isolation checks and has zero Trivy findings; its SBOM has 94 components.
@@ -10,6 +32,8 @@ Pretrained CPU numerical parity passed on 30 calibration images. Source license,
 third-party/publication rights and real cafe acceptance remain open. See the
 [current release gates](GITHUB_READINESS.md) and
 [verification evidence](docs/audits/release-verification-20261117.json).
+Those scan results are dated: on 29 December, [run 52612137659](https://github.com/masma1234/CoffeeShop_Analytics/actions/runs/52612137659) found 13 HIGH and 0 critical
+matches for the same pins. They have since been patched; see the release gates.
 The capability table below is the dated 12 November snapshot, including the
 legacy image's unresolved findings; it does not describe the new RT-DETR image.
 

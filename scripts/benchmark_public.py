@@ -184,6 +184,11 @@ def ap_metrics(records):
     return {k: v.tolist() for k, v in metric.compute().items()}
 
 
+def frozen_images(images: list, calibration_only: bool) -> list:
+    """A resolution or setting choice must not see the test split."""
+    return [r for r in images if r["split"] == "calibration"] if calibration_only else images
+
+
 def measure(args):
     import cv2
     import numpy as np
@@ -197,6 +202,7 @@ def measure(args):
     for r in manifest["images"]:
         if sha(args.dataset / "images" / r["file_name"]) != r["sha256"]:
             raise ValueError("Dataset image changed after freezing")
+    images = frozen_images(manifest["images"], args.calibration_only)
     ns = load_namespace()
     names = dict(enumerate(ns["COCO_NAMES"]))
     mapping = {names_id: next(cid for cid, name in TARGETS.items() if name == label)
@@ -229,7 +235,7 @@ def measure(args):
     thresholds = None
     for condition, transform in transforms.items():
         rows = []
-        for index, original in enumerate(manifest["images"]):
+        for index, original in enumerate(images):
             if condition != "clean" and original["split"] != "test":
                 continue
             begin = time.perf_counter()
@@ -293,6 +299,7 @@ def main():
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--precision", choices=["fp32","fp16"], default="fp16")
     p.add_argument("--imgsz", type=int, default=512)
+    p.add_argument("--calibration-only", action="store_true", help="never score the test split")
     args = parser.parse_args()
     (prepare if args.command == "prepare" else measure)(args)
 

@@ -101,8 +101,9 @@ use independent raw low-threshold predictions for detector AP/calibration analys
 
 IDF1 globally maximizes ground-truth/predicted ID overlap over spatial matches. MOTA
 counts misses, false positives and ID changes. Fragmentation counts matched tracks
-interrupted by misses. These are baseline metrics, not a complete MOTChallenge
-implementation; HOTA is null. Missing tracking IDs produce null tracking metrics.
+interrupted by misses. These are baseline metrics of the single-clip `evaluate`
+command, not a complete MOTChallenge implementation; its HOTA is null. Use
+`pilot-evaluate` below for HOTA. Missing tracking IDs produce null tracking metrics.
 There is no cross-camera identity evaluation. Event matching uses global one-to-one
 assignment within semantic/time gates; prediction order cannot change the match count.
 Missing event ground truth yields null counting accuracy rather than a zero error.
@@ -115,6 +116,43 @@ over/undercount, event precision/recall with time tolerance and duplicate event 
 An equal count does not prove matching events; inspect event precision/recall too.
 Reconciliation precision, false alert and missed sale rates require independent labels.
 
+## Evaluate a set of labelled sessions
+
+```powershell
+& $py -m coffee_ops --config var/setup/config.json pilot-evaluate --manifest sessions.json --output var/evaluation-1
+```
+
+The manifest names one entry per recording session. Paths are relative to it.
+
+```json
+{"schema_version": 1, "camera_id": "video", "classes": {"0": "person", "41": "cup"},
+ "sessions": [{"session_id": "2027-01-15-morning", "truth": "s1/truth.json",
+   "predictions": "s1/predictions.json", "detections": "s1/detections.json", "video": "s1/clip.mp4"}]}
+```
+
+`truth` holds independently reviewed `frames` (boxes, optional `track_id`, `seconds`),
+and optionally `events` with `duration_seconds`. `predictions` and `detections` are
+the files of the same names written by `annotate-video`. `detections` (raw proposals)
+is optional but without it "rejected by threshold" cannot be told from "never
+proposed", and AP and precision-recall curves are reported as null because
+thresholded output is not a ranking. Coverage counts only sessions with reviewed
+events. `video` is optional and adds crops to the error gallery. Thresholds come
+from the configuration unless the manifest gives `thresholds`.
+
+The output directory holds `report.json` (per-class precision, recall, AP50,
+AP50-95, recall by object size, precision-recall points, HOTA, DetA, AssA, IDF1,
+identity switches, event precision/recall/F1 and false and missed events per hour,
+count error and signed bias, coverage and unknown rates, one row per session and
+95% intervals resampled by whole session), `errors.html` and `errors.jsonl`.
+The tracking scores agree with TrackEval 1.3.0 to nine decimals on the recorded
+reference cases in `tests/data/`. Intervals from few sessions understate the
+uncertainty. Within-camera results do not prove performance at another cafe.
+
+`split_dataset` manifests may set `"split_policy": "session"` to separate
+recordings of one camera by `video_id`; the audit then reports
+`generalization_scope: within_camera`. The default still keeps camera, environment
+and video apart.
+
 ## Separate verification levels
 
 | Level | Command / evidence | Meaning |
@@ -126,9 +164,10 @@ Reconciliation precision, false alert and missed sale rates require independent 
 | Dataset/evaluation unit tests | `python -m unittest discover -s tests -p test_evaluation_and_data.py -v` | Metric and validation calculations |
 | Integration/replay | `python -m unittest discover -s tests -p test_video_integration.py -v` | Real codec and worker IPC with fixture detections |
 | Reproducible fixture run | `python scripts/verify_mvp.py --output var/acceptance-new` | Persisted reports, repeated replay, known failure codes |
-| Model evaluation | `evaluate-model --data dataset/data.yaml --split test` | Actual detector metrics; requires weights/labels |
+| Model evaluation | `evaluate-model --data dataset/data.yaml --split test` | Configured backend (RT-DETR or YOLO) on a YOLO-format set; requires weights/labels |
+| Session evaluation | `pilot-evaluate --manifest sessions.json --output DIR` | Detection, tracking, event and count metrics over labelled sessions |
 | Operational evaluation | `evaluate --truth ... --predictions ...` on real replay | Independent tracking/occupancy/event/POS accuracy |
-| Live testing | `replay --live ...` with authorized camera | Hardware, network, uptime; currently unverified |
+| Live testing | `replay --live ...` with authorized camera | Reconnect logic is tested with a fake camera only; unvalidated on hardware |
 | Monitoring | `status`, `history --kind health`, `drift`, feedback | Trends and review queues; not accuracy ground truth |
 
 MVP runtime measures processing FPS, average/p95 selected-frame latency, orchestrator

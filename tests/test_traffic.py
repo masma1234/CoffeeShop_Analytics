@@ -59,11 +59,17 @@ class TrafficTests(unittest.TestCase):
     def test_crossing_infinite_extension_is_not_door_crossing(self):
         self.assertEqual(self.run_points(self.engine(),[80,80,160,160],x=10),[])
 
+    def test_missed_detection_of_a_live_track_is_bridged_and_recorded(self):
+        engine=self.engine();self.run_points(engine,[80,80])
+        engine.update([replace(person(120,.5),missed=True)],.5,2)
+        events=self.run_points(engine,[160,160],.75)
+        self.assertEqual([e["kind"] for e in events],["person_entered"])
+        self.assertEqual(events[0]["evidence"]["bridged_gap_seconds"],.5)
+
     def test_missing_unreliable_long_gap_and_new_id_never_bridge(self):
-        for mode in ["missing","missed","unreliable","gap","new_id"]:
+        for mode in ["missing","unreliable","gap","new_id"]:
             engine=self.engine();self.run_points(engine,[80,80])
             if mode=="missing":engine.update([],.5,2)
-            elif mode=="missed":engine.update([replace(person(120,.5),missed=True)],.5,2)
             elif mode=="unreliable":engine.update([person(120,.5)],.5,2,False)
             start=2 if mode=="gap" else .75
             self.assertEqual(self.run_points(engine,[160,160],start,tid=2 if mode=="new_id" else 1),[],mode)
