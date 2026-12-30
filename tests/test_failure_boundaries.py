@@ -23,6 +23,13 @@ def hold_pipe(connection):
     connection.close()
 
 
+def slow_exit(connection):
+    """A healthy worker on a loaded machine: it obeys the stop, but takes a while to finish."""
+    connection.send("ready")
+    connection.recv()
+    time.sleep(4)
+
+
 class FailureBoundaryTests(StoreCase):
     def pipe(self, run="r", camera="shop"):
         return Pipeline(self.cfg, self.store, camera, run, START, "test-source", {"version": "fixture"})
@@ -119,6 +126,28 @@ class FailureBoundaryTests(StoreCase):
             self.assertLess(time.perf_counter()-started, 4)
         finally:
             detector.close()
+
+    def closing(self, target, budget):
+        detector = YOLODetector.__new__(YOLODetector)
+        ctx = mp.get_context("spawn")
+        detector.connection, child = ctx.Pipe()
+        detector.process = ctx.Process(target=target, args=(child,), daemon=True)
+        detector._idle, detector.close_timeout_seconds = True, budget
+        detector.process.start()
+        child.close()
+        if target is slow_exit:
+            self.assertEqual(detector.connection.recv(), "ready")
+        detector.close()
+        self.assertFalse(detector.process.is_alive())
+        return detector.process.exitcode
+
+    def test_a_longer_close_budget_lets_a_slow_worker_exit_cleanly(self):
+        self.assertEqual(self.closing(slow_exit, 60), 0)
+
+    def test_a_longer_close_budget_still_ends_a_worker_that_hangs(self):
+        started = time.perf_counter()
+        self.assertNotEqual(self.closing(hold_pipe, 3), 0)
+        self.assertLess(time.perf_counter()-started, 15)
 
     def test_fixture_missing_frame_is_not_an_empty_observation(self):
         path = self.root / "fixture.json"

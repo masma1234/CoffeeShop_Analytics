@@ -165,6 +165,9 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
 
 class YOLODetector:
     """Historical public name; preserves the worker protocol for configured backends."""
+    # How long an idle worker may take to exit on request before it is terminated.
+    close_timeout_seconds: float = 2
+
     def __init__(self, config: Config, camera_id: str, proposal_floor: float | None = None):
         self.metadata = validate_metadata(config)
         cfg = config.data["model"]
@@ -280,8 +283,8 @@ class YOLODetector:
                 except (OSError, EOFError, ValueError):
                     pass
                 # Windows ML-library finalization can take about one second.
-                # Keep the total close budget at three seconds, including force.
-                self.process.join(timeout=2)
+                # By default the whole close, including force, stays within three seconds.
+                self.process.join(timeout=self.close_timeout_seconds)
             if self.process.is_alive():
                 self.process.terminate()
             self.process.join(timeout=1)

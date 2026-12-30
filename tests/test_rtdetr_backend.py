@@ -56,6 +56,10 @@ class RTDetrBackendTests(unittest.TestCase):
                 version=metadata["version"], device="cpu", image_size=64, half=False,
                 load_timeout_seconds=120, inference_timeout_seconds=30)
             detector = YOLODetector(config, "shop")
+            # This test is about loading and inference. A loaded machine can need more than
+            # the default two seconds to unload torch; the shutdown deadline has its own tests.
+            # A worker that really hangs is still terminated and fails the exit code below.
+            detector.close_timeout_seconds = 60
             try:
                 result = detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), 0)
                 self.assertIsInstance(result, list)
