@@ -6,7 +6,7 @@ import sys
 
 from coffee_ops.detector import yolo_inference_options
 from coffee_ops.detector import _worker
-from scripts.benchmark_public import sample_records, counts, calibrate, frozen_images
+from scripts.benchmark_public import sample_records, counts, calibrate, frozen_images, choose_suppression_limit
 
 
 class PublicBenchmarkTests(unittest.TestCase):
@@ -85,6 +85,37 @@ class PublicBenchmarkTests(unittest.TestCase):
         model.predict.assert_called_once_with(frame, **yolo_inference_options("cuda:0", .12, 512, True))
         connection.send.assert_any_call(("ok", []))
         connection.close.assert_called_once()
+
+
+class SuppressionLimit(unittest.TestCase):
+    THRESHOLDS = {1: .5, 44: .5, 47: .5}
+
+    def row(self, split="calibration"):
+        """One object per class seen twice (IoU 0.82), plus two real persons at IoU 0.67."""
+        truth = [{"class_id": c, "bbox": [0, 0, 100, 100]} for c in (1, 44, 47)]
+        predictions = [dict(t, confidence=.9) for t in truth]
+        predictions += [{"class_id": c, "bbox": [10, 0, 110, 100], "confidence": .8} for c in (1, 44, 47)]
+        truth.append({"class_id": 1, "bbox": [300, 0, 400, 100]})
+        truth.append({"class_id": 1, "bbox": [320, 0, 420, 100]})
+        predictions.append({"class_id": 1, "bbox": [300, 0, 400, 100], "confidence": .9})
+        predictions.append({"class_id": 1, "bbox": [320, 0, 420, 100], "confidence": .9})
+        return {"split": split, "truth": truth, "predictions": predictions}
+
+    def test_removes_duplicates_without_losing_neighbours(self):
+        limit, table = choose_suppression_limit([self.row()], self.THRESHOLDS, [.5, .7, .8, .9])
+        # .5 loses a real neighbour (recall), .9 keeps the duplicates; .7 and .8 tie, the higher wins.
+        self.assertEqual(limit, .8)
+        self.assertEqual(table[None]["person"]["fp"], 1)
+        self.assertEqual((table[.8]["person"]["fp"], table[.8]["person"]["fn"]), (0, 0))
+        self.assertEqual(table[.5]["person"]["fn"], 1)
+
+    def test_no_eligible_limit_is_reported_not_forced(self):
+        limit, _ = choose_suppression_limit([self.row()], self.THRESHOLDS, [.5])
+        self.assertIsNone(limit)
+
+    def test_test_images_cannot_choose_the_limit(self):
+        with self.assertRaisesRegex(ValueError, "calibration"):
+            choose_suppression_limit([self.row("test")], self.THRESHOLDS, [.5])
 
 
 class CalibrationOnly(unittest.TestCase):

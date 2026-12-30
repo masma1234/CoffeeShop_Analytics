@@ -12,7 +12,11 @@ from typing import Any, Callable, Protocol, cast
 from .config import Config
 from .detector_startup import StartupDeadline
 from .schema import Detection, file_hash
-from .tiles import merge
+from .tiles import merge, suppress_duplicates
+
+# RT-DETR has no suppression of its own. Chosen on the public benchmark's calibration images:
+# docs/benchmarks/model_validation_20261116.md, "Duplicate boxes".
+SAME_CLASS_IOU = .5
 
 
 class Detector(Protocol):
@@ -155,7 +159,7 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
                 x1,y1,x2,y2=b
                 box=(max(0.,min(width,x1)),max(0.,min(height,y1)),max(0.,min(width,x2)),max(0.,min(height,y2)))
                 if box[2]>box[0] and box[3]>box[1]:detections.append(Detection(int(c),box,float(s)))
-            reported=[d for d in detections if d.confidence>=threshold]
+            reported=suppress_duplicates([d for d in detections if d.confidence>=threshold],SAME_CLASS_IOU)
             connection.send(("ok",{"detections":reported,"proposals":detections,"proposal_confidence_floor":.001,"gpu_peak_allocated_bytes":
                 torch.cuda.max_memory_allocated(device) if device.startswith("cuda") else None}))
     except Exception as exc:

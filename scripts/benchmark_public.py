@@ -170,6 +170,47 @@ def calibrate(records):
     return thresholds
 
 
+def suppressed(records, limit):
+    """Rows with the detector's same-class suppression applied to their predictions."""
+    from coffee_ops.schema import Detection
+    from coffee_ops.tiles import suppress_duplicates
+    rows = []
+    for row in records:
+        found = [Detection(p["class_id"], tuple(p["bbox"]), p["confidence"]) for p in row["predictions"]]
+        kept = set(map(id, suppress_duplicates(found, limit)))
+        rows.append({**row, "predictions": [p for p, d in zip(row["predictions"], found) if id(d) in kept]})
+    return rows
+
+
+def choose_suppression_limit(records, thresholds, limits):
+    """Highest mean F1 on calibration among limits that cost no class more than 0.01 recall.
+
+    Ties go to the higher limit, which removes less. Returns (None, table) when no limit qualifies.
+    """
+    if not records or any(r["split"] != "calibration" for r in records):
+        raise ValueError("The suppression limit is chosen on calibration rows only")
+    table = {None: operating_point(records, thresholds)}
+    for limit in limits:
+        table[limit] = operating_point(suppressed(records, limit), thresholds)
+    eligible = [limit for limit in limits
+                if all(table[None][n]["recall"] - table[limit][n]["recall"] <= .01 for n in TARGETS.values())]
+    best = max(eligible, key=lambda n: (sum(v["f1"] for v in table[n].values()), n), default=None)
+    return best, table
+
+
+def suppression(args):
+    """Choose the limit from saved calibration predictions, then score the test rows once."""
+    rows = json.loads(args.predictions.read_text(encoding="utf8"))
+    thresholds = {int(k): v for k, v in json.loads(args.result.read_text(encoding="utf8"))["thresholds"].items()}
+    limits = [round(.5 + .05 * step, 2) for step in range(9)]
+    limit, table = choose_suppression_limit([r for r in rows if r["split"] == "calibration"], thresholds, limits)
+    test = [r for r in rows if r["split"] == "test"]
+    print(json.dumps({"predictions_sha256": sha(args.predictions), "thresholds": thresholds, "limit": limit,
+        "calibration": {"none" if k is None else str(k): v for k, v in table.items()},
+        "test": None if limit is None else {"none": operating_point(test, thresholds),
+                                            str(limit): operating_point(suppressed(test, limit), thresholds)}}, indent=2))
+
+
 def ap_metrics(records):
     import torch
     from torchmetrics.detection import MeanAveragePrecision
@@ -300,8 +341,11 @@ def main():
     p.add_argument("--precision", choices=["fp32","fp16"], default="fp16")
     p.add_argument("--imgsz", type=int, default=512)
     p.add_argument("--calibration-only", action="store_true", help="never score the test split")
+    p = sub.add_parser("suppression", help="Choose the same-class suppression limit from saved predictions")
+    p.add_argument("--predictions", type=Path, required=True, help="clean-predictions.json of a measure run")
+    p.add_argument("--result", type=Path, required=True, help="result.json of that run, for its thresholds")
     args = parser.parse_args()
-    (prepare if args.command == "prepare" else measure)(args)
+    {"prepare": prepare, "measure": measure, "suppression": suppression}[args.command](args)
 
 
 if __name__ == "__main__":

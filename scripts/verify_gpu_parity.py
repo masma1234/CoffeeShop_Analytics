@@ -12,6 +12,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from coffee_ops.detector import SAME_CLASS_IOU  # noqa: E402
+from coffee_ops.schema import Detection  # noqa: E402
+from coffee_ops.tiles import suppress_duplicates  # noqa: E402
 from coffee_ops.tracker import iou  # noqa: E402
 
 THRESHOLDS = {"person": .55, "bottle": .45, "cup": .55}
@@ -20,6 +23,18 @@ MINIMUM_IOU, MAXIMUM_SCORE_DELTA = .99, .01
 # Owner decision, 29 Dec 2026: half a pixel on a small box falls below the IoU floor,
 # so a box also passes when no edge moved further than this.
 MAXIMUM_EDGE_SHIFT = .5
+
+
+def reference_detections(saved: dict, rows: list) -> dict:
+    """The saved predictions above each class threshold, suppressed as the detector worker does it."""
+    category_name = {v: k for k, v in COCO_CATEGORY.items()}
+    reference = {}
+    for row in rows:
+        found = [Detection(p["class_id"], tuple(p["bbox"]), p["confidence"]) for p in saved[row["id"]]["predictions"]
+                 if p["class_id"] in category_name and p["confidence"] >= THRESHOLDS[category_name[p["class_id"]]]]
+        reference[row["id"]] = [(category_name[d.class_id], list(d.bbox), d.confidence)
+                                for d in suppress_duplicates(found, SAME_CLASS_IOU)]
+    return reference
 
 
 def compare(reference: dict, candidate: dict) -> dict:
@@ -86,12 +101,7 @@ def main() -> int:
     manifest = json.loads((args.dataset / "manifest.json").read_text(encoding="utf-8"))
     selected = [r for r in manifest["images"] if r["split"] == "calibration"][:30]
     saved = {r["id"]: r for r in json.loads(args.reference.read_text(encoding="utf-8"))}
-    category_name = {v: k for k, v in COCO_CATEGORY.items()}
-    reference = {r["id"]: [(category_name[p["class_id"]], p["bbox"], p["confidence"])
-                           for p in saved[r["id"]]["predictions"]
-                           if p["class_id"] in category_name
-                           and p["confidence"] >= THRESHOLDS[category_name[p["class_id"]]]]
-                 for r in selected}
+    reference = reference_detections(saved, selected)
     detector = YOLODetector(config, "shop")
     candidate = {}
     try:

@@ -1,9 +1,15 @@
 import unittest
 
-from scripts.verify_gpu_parity import compare
+from scripts.verify_gpu_parity import compare, reference_detections
 
 
 class ParityComparison(unittest.TestCase):
+    def test_the_reference_is_suppressed_like_the_product(self):
+        saved = {7: {"predictions": [{"class_id": 47, "bbox": [0, 0, 10, 10], "confidence": .9},
+                                     {"class_id": 47, "bbox": [1, 0, 11, 10], "confidence": .8},
+                                     {"class_id": 47, "bbox": [50, 0, 60, 10], "confidence": .2}]}}
+        self.assertEqual(reference_detections(saved, [{"id": 7}]), {7: [("cup", [0, 0, 10, 10], .9)]})
+
     def test_identical_passes_and_missing_extra_or_drift_fails(self):
         base = {1: [("cup", [0, 0, 10, 10], .8)]}
         self.assertTrue(compare(base, base)["passed"])

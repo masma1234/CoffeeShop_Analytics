@@ -192,6 +192,40 @@ Final Ruff and mypy checks passed again, as did `git diff --check`.
 All 181 local Markdown link targets resolved; remote links and heading fragments
 were not comprehensively rechecked in this follow-up.
 
+## Duplicate boxes
+
+Added 30 December 2026. RT-DETR has no suppression step, so one object could be
+reported several times. The detector worker now drops a box that overlaps a
+stronger box of the same class by more than IoU 0.50. Raw proposals in the
+journals are not suppressed.
+
+The limit was chosen on the 300 calibration images only, from 0.50 to 0.90 in
+steps of 0.05, at the frozen thresholds: the best mean F1 among limits that cost
+no class more than 0.01 recall, ties to the higher limit. The 300 test images
+were then scored once.
+
+| Split | Class | Precision before / after | Recall before / after |
+|---|---|---|---|
+| calibration | person | 0.883 / 0.898 | 0.737 / 0.737 |
+| calibration | bottle | 0.700 / 0.720 | 0.631 / 0.631 |
+| calibration | cup | 0.652 / 0.659 | 0.468 / 0.468 |
+| test | person | 0.872 / 0.883 | 0.759 / 0.750 |
+| test | bottle | 0.713 / 0.720 | 0.554 / 0.554 |
+| test | cup | 0.767 / 0.775 | 0.421 / 0.421 |
+
+- Test person recall fell by 0.009 (421 to 416 matches of 555), close to the
+  0.01 stop line. Two people who overlap heavily can now be reported as one.
+- 0.50 is the lowest limit tried; lower ones were not.
+- The benchmark has labels for person, bottle and cup only. The limit is
+  unmeasured for cake, donut and dining table.
+- A small box inside a much larger one stays, because their IoU is low.
+- `verify_gpu_parity.py` applies the same suppression to its saved reference.
+  Rerun on this machine: 59 detections matched, none unmatched, passed.
+
+```powershell
+python scripts/benchmark_public.py suppression --predictions var/rtdetr-measurement/clean-predictions.json --result var/rtdetr-measurement/result.json
+```
+
 ## Reproduce and next steps
 
 Use the notebook/research environment with Torch, Transformers, Torchmetrics,
