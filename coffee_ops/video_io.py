@@ -34,21 +34,36 @@ def decode_frames(container,stream,skip_corrupt=False):
     lasts to the next keyframe; `gap` is the reason on the first frame after it. A gap with
     no frame after it ends the stream as (None, None, seconds, reason). Damage that runs to
     the last packet is still a cut-off file. Damage the decoder does not report is invisible.
+
+    AVI stores a time slot per picture and no presentation time: frame.pts is a guess, wrong
+    before a dropped frame and out of order with B-frames. The slot of the packet that released
+    a picture (frame.dts) is used instead, and written back to frame.pts. With reordered H.264
+    the last pictures have no such packet and follow at one frame interval, so a drop among
+    them leaves no trace, and damage is never skipped. Other codecs that reorder are left as is.
     """
     import av
     previous,first,index,packets,interval,end=None,None,0,0,Fraction(0),Fraction(0)
     gap,skipping,bad_tail=None,False,False
+    avi=container.format.name=="avi"
+    by_slot=avi and (stream.codec_context.name=="h264" or not stream.codec_context.has_b_frames)
+    reordered=by_slot and bool(stream.codec_context.has_b_frames)
+    if reordered:skip_corrupt=False  # after a skipped stretch the pictures cannot be re-timed
+    slot,step,stamp,decoded=None,None,None,0
     for packet in container.demux(stream):
         frames,broken=[],False
         if packet.size:
             packets+=1
+            if by_slot and packet.dts is not None:
+                if slot is not None and packet.dts>slot:step=min(step or packet.dts-slot,packet.dts-slot)
+                slot=packet.dts
             if packet.is_corrupt:
                 if not skip_corrupt:raise OSError("Truncated or corrupt video packet")
                 broken=True
             else:
                 bad_tail=False
                 # A variable-rate recording may hold its last frame for seconds; the packet says how long.
-                if packet.pts is not None and packet.duration:end=max(end,(packet.pts+packet.duration)*packet.time_base)
+                starts=packet.dts if by_slot else packet.pts
+                if starts is not None and packet.duration:end=max(end,(starts+packet.duration)*packet.time_base)
                 if skipping and packet.is_keyframe:
                     stream.codec_context.flush_buffers()  # drop whatever the skipped packets left behind
                     skipping=False
@@ -71,6 +86,13 @@ def decode_frames(container,stream,skip_corrupt=False):
             if frame is None or skip_corrupt and frame.is_corrupt:
                 gap,skipping,bad_tail="damaged video skipped up to the next keyframe",True,True
                 break  # nothing decoded after a damaged picture is kept
+            if by_slot:
+                if reordered and frame.is_corrupt:raise OSError("Truncated or corrupt video frame")
+                # Only the flush at the end of the file releases pictures without a packet.
+                if frame.dts is not None:stamp=frame.dts
+                elif stamp is not None and not packet.size:stamp+=step or 1
+                else:raise ValueError("Missing or invalid presentation timestamp; no FPS-based fabrication")
+                frame.pts,decoded=stamp,decoded+1
             position=source_position(frame,previous)
             if first is None:
                 # Damage before the first good frame must not move the clock's origin.
@@ -80,8 +102,13 @@ def decode_frames(container,stream,skip_corrupt=False):
             yield index,frame,position-first,gap
             index,gap=index+1,None
     if bad_tail:raise OSError("Truncated or corrupt video: the damage runs to the end of the file")
+    if reordered and (decoded!=packets or stream.frames<=0):
+        raise OSError("Truncated or corrupt video: pictures cannot all be timed")
     if stream.frames>0:
-        if packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
+        # AVI declares time slots, and a dropped frame is an empty slot rather than missing data.
+        if by_slot:
+            if slot is None or slot+(step or 1)<stream.frames:raise OSError("Truncated video: ends before its declared length")
+        elif packets<stream.frames:raise OSError("Truncated video: fewer packets than declared")
     else:
         # Matroska and similar store a duration but no frame count.
         declared=_declared_end(container,stream)

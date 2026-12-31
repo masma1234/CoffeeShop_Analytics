@@ -42,7 +42,7 @@ def probe_video(source,skip_corrupt=False):
     try:
         first=next(iter(reader))
         return {**reader.metadata,"first_pts":first[1],"first_time_base":first[2],
-            "timestamp_policy":"Exact original PTS retained in frame journal; capture offsets relative to first decoded PTS"}
+            "timestamp_policy":"Source PTS retained in frame journal (AVI stores none, so the recovered frame slot is written); capture offsets relative to first decoded PTS"}
     finally:reader.close()
 
 
@@ -259,7 +259,7 @@ def review_video(config,source,directory,camera_id,run_id,start,*,database=None,
             "semantic_notice":"Detector/zone motion supports visible transitions and advisory candidates, not validated preparation completion, transfer, customer role or paid sales.",
             "resources":resources,"model_worker_metrics":getattr(detector,"last_model_metrics",{}),
             "detector_startup":detector_startup,
-            "timestamp_notice":"Original PTS journal preserved. MP4 offsets quantized to 1/60000 second; audio omitted; odd dimensions padded at right/bottom.",
+            "timestamp_notice":"Source PTS journal preserved (recovered frame slots for AVI). MP4 offsets quantized to 1/60000 second; audio omitted; odd dimensions padded at right/bottom.",
             "max_output_pts_rounding_error_seconds":writer.max_rounding_error if writer else None,
             "latency_scope":"Parent receipt through detector/tracker/storage/overlay/encoder enqueue; excludes asynchronous decode/mux completion. Total wall time includes worker load/flush.",
             "metric_availability":{"detection_AP":None,"tracking_IDF1":None,"table_accuracy":None,

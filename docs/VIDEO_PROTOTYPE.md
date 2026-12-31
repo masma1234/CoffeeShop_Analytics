@@ -122,7 +122,7 @@ to bypass the check.
 | File | Purpose |
 |---|---|
 | `annotated.mp4` | Review video, every decoded frame retained at source-relative PTS |
-| `frames.jsonl` | Exact original PTS/time base, capture time, raw/accepted detections, sampled tracks and event IDs |
+| `frames.jsonl` | Source PTS/time base (recovered frame slot for AVI), capture time, raw/accepted detections, sampled tracks and event IDs |
 | `detections.json` | Raw enabled-class proposals down to confidence 0.001: at most `tracker.max_detections` per frame, for the first `--max-journal-frames` (default 100000) inferred frames; `truncated` says when that limit was reached |
 | `predictions.json` | Streaming tracked-frame/table/event export for the existing evaluation format |
 | `events.json`, `events.csv` | Stable-ID event evidence and status; no paid-sale inference |
@@ -233,7 +233,8 @@ Ultralytics; the existing YOLO backend remains available with its own license te
 PyAV 19.0.2 declares BSD-3-Clause; bundled FFmpeg/codec distribution terms require
 their own review. No license purchase or external inference service was used.
 
-Original presentation timestamps are retained in `frames.jsonl`. Output MP4 timing
+Original presentation timestamps are retained in `frames.jsonl` (AVI files have none:
+see AVI files). Output MP4 timing
 uses a 1/60000-second time base, with measured rounding error recorded. Odd dimensions
 are padded on the right/bottom. Audio is omitted; source video bytes are unchanged.
 The final-frame duration may use declared stream duration or a nominal-rate estimate
@@ -279,6 +280,24 @@ Regression coverage is in `test_product_evidence.py`, `test_video_review.py` and
 check is `scripts/verify_video_prototype.py`. `requirements-video.txt` keeps optional
 dependencies separate. No new shop training, model promotion, remote deployment or
 Git push was performed.
+
+## AVI files
+
+AVI stores one time slot per picture at the header rate and no presentation time. A
+dropped frame is an empty slot. The reader takes each H.264 picture's time from the
+slot of the packet that released it, so B-frames come out in order and dropped frames
+stay as gaps. `source_pts` then holds that slot; only differences between values mean
+anything.
+
+Limits:
+
+- With B-frames, the last one or two pictures (the encoder's reorder depth) have no
+  releasing packet. They follow
+  at one frame interval, so a drop among them cannot be seen.
+- With B-frames, `--skip-corrupt` does not skip: a damaged file is refused.
+- A recording whose header was never completed, or that ends in empty slots, is
+  refused as cut off. Rewrite it with a tool that completes the header.
+- Only H.264 is recovered. Other codecs that reorder pictures are still refused.
 
 ## Damaged recordings
 
