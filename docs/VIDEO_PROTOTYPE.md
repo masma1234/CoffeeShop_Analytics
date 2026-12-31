@@ -85,8 +85,7 @@ preparation/handover probability.
 
 The model can suggest table zones. A suggestion is never used until you confirm it.
 
-1. In the generated `config.json`, set `"enabled": true` for the `diningtable`
-   class. `prepare-video` leaves it off. Keep its threshold.
+1. `prepare-video` enables the `diningtable` class. Keep its threshold.
 2. Run `annotate-video` with that config.
 3. Propose zones from that run:
 
@@ -227,7 +226,8 @@ The publisher lists the selected [RT-DETRv2-R18 checkpoint as Apache-2.0](https:
 It is a permissively licensed detector candidate, not commercial clearance for every
 dependency, codec, dataset or deployment. Exact weight/config/processor hashes and
 the native 80-class catalog are checked. Safetensors/local-only loading is enforced.
-Enabled categories are person, cup, bottle, donut and cake; this is not a trained
+Enabled categories are person, dining table, bottle, wine glass, cup, bowl,
+sandwich, pizza, donut and cake; this is not a trained
 recognizer for every café pastry, SKU or drink subtype. The RT path does not call
 Ultralytics; the existing YOLO backend remains available with its own license terms.
 PyAV 19.0.2 declares BSD-3-Clause; bundled FFmpeg/codec distribution terms require

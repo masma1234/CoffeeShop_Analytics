@@ -58,9 +58,9 @@ def prepare_video(source,directory,model_directory=None,device="cpu",thresholds=
     model_config=json.loads((model/"config.json").read_text(encoding="utf-8"))
     if model_config.get("model_type")!="rt_detr_v2":raise ValueError("Expected exact RT-DETRv2 checkpoint")
     cfg=copy.deepcopy(Config.load(ROOT/"config/example.json").data)
-    product_names={"cup","bottle","donut","cake"}
+    product_names={"bottle","wine glass","cup","bowl","sandwich","pizza","donut","cake"}
     cfg["classes"]=[{"id":int(i),"name":name,"kind":"person" if name=="person" else "product" if name in product_names else "other",
-        "enabled":name=="person" or name in product_names,"threshold":values.get(name,.25)} for i,name in sorted(model_config["id2label"].items(),key=lambda p:int(p[0]))]
+        "enabled":name in product_names or name in {"person","diningtable"},"threshold":values.get(name,.25)} for i,name in sorted(model_config["id2label"].items(),key=lambda p:int(p[0]))]
     camera=cfg["cameras"][0];camera.update(id="video",width=info["width"],height=info["height"],zones=[],crossing_lines=[],
         thresholds={str(c["id"]):c["threshold"] for c in cfg["classes"] if c["name"] in values})
     digest=file_hash(str(model/"model.safetensors"));version="rtdetr-v2-"+digest[:12]
@@ -81,7 +81,7 @@ def prepare_video(source,directory,model_directory=None,device="cpu",thresholds=
         "revision":REVISION if model.name==REVISION else None,
         "license":"Apache-2.0 publisher model card" if model.name==REVISION else "User must verify supplied checkpoint terms",
         "license_source":"https://huggingface.co/PekingU/rtdetr_v2_r18vd",
-        "notice":"Generic COCO classes; donuts/cakes do not cover every pastry or product"}
+        "notice":"Generic COCO classes; sandwiches, pizza, donuts and cakes do not cover every food"}
     destination.mkdir(parents=True,exist_ok=False)
     write_json(destination/"config.json",cfg);write_json(destination/"model_metadata.json",metadata)
     write_json(destination/"video_info.json",{**info,"source_sha256":file_hash(str(source)),"source_name":source.name,"threshold_policy":thresholds,

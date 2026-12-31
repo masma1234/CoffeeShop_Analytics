@@ -150,6 +150,28 @@ class Defaults(unittest.TestCase):
                 info = json.loads((root / policy / "video_info.json").read_text())
                 self.assertEqual(info["threshold_policy"], policy)
 
+    @unittest.skipUnless(importlib.util.find_spec("av"), "Optional PyAV video environment required")
+    def test_prepared_config_counts_people_tables_drinks_and_food(self):
+        products = ["bottle", "wine glass", "cup", "bowl", "sandwich", "pizza", "donut", "cake"]
+        names = ["person", *products, "diningtable", "chair"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "model").mkdir()
+            (root / "model/config.json").write_text(json.dumps(
+                {"model_type": "rt_detr_v2", "id2label": {str(i): n for i, n in enumerate(names)}}))
+            (root / "model/model.safetensors").write_bytes(b"not loaded by prepare-video")
+            (root / "model/preprocessor_config.json").write_text("{}")
+            writer = cv2.VideoWriter(str(root / "clip.avi"), cv2.VideoWriter.fourcc(*"MJPG"), 5, (64, 48))
+            writer.write(np.zeros((48, 64, 3), np.uint8))
+            writer.release()
+            prepare_video(str(root / "clip.avi"), root / "out", root / "model")
+            classes = {c["name"]: c for c in Config.load(root / "out/config.json").catalog.values()}
+            self.assertEqual({n: c["kind"] for n, c in classes.items() if c["enabled"]},
+                             {"person": "person", "diningtable": "other", **dict.fromkeys(products, "product")})
+            # Measured thresholds are unchanged; every class without one keeps the default.
+            self.assertEqual({n: classes[n]["threshold"] for n in names},
+                             {**dict.fromkeys(names, .25), "person": .55, "bottle": .45, "cup": .55})
+
 
 class ReplayWithoutPyAV(unittest.TestCase):
     def test_recorded_file_falls_back_to_opencv(self):

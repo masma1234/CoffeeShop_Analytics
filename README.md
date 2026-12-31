@@ -155,7 +155,8 @@ metrics. See [the annotation contract](docs/annotation_guidelines.md),
 
 The public benchmark used only person/bottle/cup, 512-pixel inputs and thresholds
 0.55/0.45/0.55. `prepare-video` writes those thresholds (`--thresholds measured`)
-and 512 pixels, but also enables donut and cake at 0.25, which were not measured.
+and 512 pixels, but also enables dining table, wine glass, bowl, sandwich, pizza,
+donut and cake at 0.25, which were not measured.
 Record your class map, thresholds, image size, precision and camera calibration.
 None of these values has been validated on a cafe camera.
 
