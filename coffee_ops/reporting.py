@@ -86,14 +86,14 @@ def current_status(store: SQLiteStore, camera_id: str) -> dict:
                   and health.get("processed_frames", 0) > 0 and age is not None and 0 <= age < 60
                   and health["run_id"] == sample["run_id"] == observation["run_id"])
     if not active:
-        tables = [{**t, "status": "unknown", "people": None, "full": False, "confidence": 0} for t in tables]
+        tables = [{**t, "status": "unknown", "people": None, "full": None if t["full"] is None else False, "confidence": 0} for t in tables]
     known = sum(t["status"] != "unknown" for t in tables)
     frame = store.latest("frames", "camera_id", camera_id) if active else None  # None: nothing is known now
     uncertain = {f"uncertain_{k}": None if frame is None else frame.get(f"uncertain_{k}", []) for k in ("zones", "lines")}
     return {**uncertain,"camera_id": camera_id, "as_of": sample["timestamp"] if sample else None,
             "tables": tables, "empty_tables": sum(t["status"] == "empty" for t in tables),
             "occupied_tables": sum(t["status"] == "occupied" for t in tables),
-            "full_tables": sum(t["full"] for t in tables),
+            "full_tables": None if any(t["full"] is None for t in tables) else sum(t["full"] for t in tables),
             "current_people_at_tables": sum(t["people"] or 0 for t in tables) if active and all(t["status"] != "unknown" for t in tables) else None,
             "table_utilization_percent": 100*sum(t["status"] == "occupied" for t in tables)/known if known else None,
             "observations": observation if active else None, "last_observations": observation,

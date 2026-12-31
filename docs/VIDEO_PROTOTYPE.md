@@ -65,8 +65,9 @@ can cause an immutable replay conflict; that fails visibly instead of rewriting 
 ## Configure the scene and read the overlay
 
 Zones support `preparation` and `pickup`, plus the existing table, queue, counter,
-shelf, restock and exit kinds. A table needs `capacity`; polygons use raw source
-pixel coordinates. Calibrate seated-person regions rather than only tabletops.
+shelf, restock and exit kinds. A table's `capacity` (seats) is optional:
+without it people are still counted, but `full` and `full_tables` are `null` (unknown).
+Polygons use raw source pixel coordinates. Calibrate seated-person regions rather than only tabletops.
 Use [directional line settings](deployment_runbook.md) for entrances. Overlapping
 zones are ambiguous; do not overlap the entire preparation and pickup surfaces.
 The pipeline does not automatically correct camera rotation or stabilize geometry.

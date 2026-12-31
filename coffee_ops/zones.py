@@ -81,5 +81,7 @@ class TableState:
                 "confidence": min((p.confidence for p in visible), default=1.0) if reliable and not occluded and self.status != "unknown" else 0.0,
                 "occupied_since": self.occupied_since, "last_seen": self.last_seen,
                 "occupied_seconds": timestamp-self.occupied_since if self.occupied_since is not None else 0.0,
-                "full": self.status == "occupied" and len(visible) >= self.zone["capacity"],
+                # None: the owner gave no seat count, so "full" is unknown.
+                "full": None if self.zone.get("capacity") is None
+                        else self.status == "occupied" and len(visible) >= self.zone["capacity"],
                 "products": products}

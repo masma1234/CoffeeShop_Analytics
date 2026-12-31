@@ -132,7 +132,7 @@ class Config:
                 area = sum(poly[i][0] * poly[(i+1) % len(poly)][1] - poly[(i+1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
                 if abs(area) < 1:
                     raise ValueError("Polygon has zero area")
-                if zone["kind"] == "table" and (type(zone["capacity"]) is not int or zone["capacity"] < 1):
+                if zone["kind"] == "table" and zone.get("capacity") is not None and (type(zone["capacity"]) is not int or zone["capacity"] < 1):
                     raise ValueError("Table capacity must be positive")
             if any(str(int(cid)) != cid or int(cid) not in ids for cid in camera.get("thresholds", {})):
                 raise ValueError("Unknown camera threshold class")

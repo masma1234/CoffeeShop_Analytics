@@ -1,4 +1,5 @@
 """Business-rule unit and integration tests, independent of detector weights."""
+import copy
 import sqlite3
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ from coffee_ops.reconciliation import reconcile
 from coffee_ops.pipeline import Pipeline
 from coffee_ops.pos_adapter import FilePOSAdapter, MockPOSAdapter, import_orders
 from coffee_ops.reporting import active_alerts, current_status, daily_report
-from coffee_ops.schema import Detection, Observation, utc
+from coffee_ops.schema import Detection, Observation, now, utc
 from coffee_ops.storage import SQLiteStore
 from coffee_ops.tracker import KalmanTracker
 from coffee_ops.zones import TableState, contains
@@ -379,6 +380,42 @@ class ReconciliationTests(StoreCase):
         reconcile(self.store, self.cfg.data["pos"])
         self.assertEqual(self.result()["status"], "order_correlated")
         self.assertIsNone(self.result()["payment_proof"])
+
+
+class UnknownCapacityTests(StoreCase):
+    """Seats are often unknown: the table still counts people, and "full" stays unknown."""
+
+    def test_table_without_capacity_loads_counts_people_and_reports_full_unknown(self):
+        for capacity in ({}, {"capacity": None}):
+            data = copy.deepcopy(self.cfg.data)
+            zone = data["cameras"][0]["zones"][0]
+            del zone["capacity"]
+            zone.update(capacity)
+            Config(data, self.cfg.root).validate()
+            table = TableState(zone, data["rules"])
+            table.update(0, [person(0), person(0, tid=2)], [], True)
+            result = table.update(1, [person(1), person(1, tid=2)], [], True)
+            self.assertEqual((result["status"], result["people"], result["full"]), ("occupied", 2, None))
+            alerts = AlertEngine(data["rules"], "shop", "r").evaluate([], [result], [], data["cameras"][0]["zones"],
+                                                                       START, 0, 0, .9, True)
+            self.assertNotIn("table_full", {a["kind"] for a in alerts})
+
+    def test_status_reports_full_tables_unknown_when_any_capacity_is(self):
+        stamp = now()
+        base = {"camera_id": "shop", "run_id": "r", "timestamp": stamp}
+        tables = [{"zone_id": zone, "status": "occupied", "people": 2, "full": full, "confidence": .9}
+                  for zone, full in (("seats", True), ("no-seats", None))]
+        self.store.append("occupancy", "o", stamp, {**base, "tables": tables})
+        self.store.append("observations", "ob", stamp, {**base, "tracks": []})
+        # No health record yet: the worker is not active, so nothing is known.
+        stopped = current_status(self.store, "shop")
+        self.assertEqual([t["full"] for t in stopped["tables"]], [False, None])
+        self.assertIsNone(stopped["full_tables"])
+        self.store.append("health", "h", stamp, {**base, "status": "running", "processed_frames": 1})
+        running = current_status(self.store, "shop")
+        self.assertEqual([t["full"] for t in running["tables"]], [True, None])
+        self.assertIsNone(running["full_tables"])
+        self.assertEqual(running["current_people_at_tables"], 4)
 
 
 class AlertTests(StoreCase):
