@@ -1,6 +1,7 @@
 """Fine-tuning script on a tiny untrained model and generated shapes; no accuracy claim."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -112,6 +113,8 @@ class TrainingScript(unittest.TestCase):
         self.checkpoint = make_dfine_checkpoint(self.root / "dfine")
         self.assertEqual(self.run_training("dfine-run", 1), 0)
         self.assertTrue((self.root / "dfine-run/best/model.safetensors").is_file())
+        # Newer transformers would otherwise download Hub code when validation switches to eval().
+        self.assertEqual(os.environ.get("USE_HUB_KERNELS"), "NO")
 
     def test_separate_rates_and_benchmark_photos_are_refused(self):
         self.run_training("rates", 1, "--freeze", "none", "--backbone-lr", "0.00002", "--head-lr", "0.0002")

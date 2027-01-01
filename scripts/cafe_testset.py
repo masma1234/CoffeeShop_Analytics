@@ -21,7 +21,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,13 +102,55 @@ def cafe_like(truth: list[dict]) -> bool:
     return "dining_table" in groups and bool(groups & {"drink", "food", "plate"})
 
 
+def _span(low: float, high: float) -> tuple[float, float]:
+    """Centre and size in six decimals that stay inside 0..1 after rounding."""
+    low, high = max(low, 0), min(high, 1)
+    centre, size = round((low + high) / 2, 6), round(high - low, 6)
+    while centre - size / 2 < 0 or centre + size / 2 > 1:
+        size = round(size - 1e-6, 6)
+    return centre, size
+
+
+def _yolo(truth: list[dict]) -> list[str]:
+    ids = {group: index for index, group in enumerate(GROUPS)}
+    lines = []
+    for t in truth:
+        (x, w), (y, h) = _span(t["bbox"][0], t["bbox"][2]), _span(t["bbox"][1], t["bbox"][3])
+        lines.append(f"{ids[t['group']]} {x:g} {y:g} {w:g} {h:g}")
+    return lines
+
+
 def training_labels(truth: list[dict], ignore: list[dict]) -> list[str] | None:
     """YOLO lines, or None: a trainer cannot skip a crowd region, so it would learn it as background."""
     if ignore or not cafe_like(truth):
         return None
-    ids = {group: index for index, group in enumerate(GROUPS)}
-    return [f"{ids[t['group']]} {(b[0]+b[2])/2:g} {(b[1]+b[3])/2:g} {b[2]-b[0]:g} {b[3]-b[1]:g}"
-            for t in truth for b in [t["bbox"]]]
+    return _yolo(truth)
+
+
+def drink_checked(verified: set) -> bool:
+    """Somebody looked for drinks; otherwise cups are likely unlabelled and would be learned as background."""
+    return bool(verified & GROUPS["drink"]["labels"])
+
+
+def pre_labels(truth: list[dict], proposals: list, verified: set, thresholds: dict) -> list[dict]:
+    """Model boxes (name, confidence, bbox) for classes nobody checked on this training image."""
+    added: list[dict] = []
+    for name, confidence, bbox in proposals:
+        group = GROUP_OF_MODEL.get(name)
+        if group is None or confidence < thresholds.get(group, 1) or verified & set(VERIFY[name]):
+            continue
+        if any(t["group"] == group and (iou(tuple(bbox), tuple(t["bbox"])) >= .5
+               or group == "drink" and _inside(t["bbox"], bbox) >= .8) for t in truth + added):
+            continue
+        added.append({"group": group, "bbox": bbox})
+    return added
+
+
+def holdout_split(authors: list, count: int = 20) -> list[str]:
+    """"test" for the first `count` pictures whose author appears only once, else "train"."""
+    times = Counter(authors)
+    alone = set([i for i, author in enumerate(authors) if times[author] == 1][:count])
+    return ["test" if i in alone else "train" for i in range(len(authors))]
 
 
 def sample_ids(ids, count: int, seed: int) -> list:
@@ -151,7 +193,7 @@ def _found(row: dict, group: str, thresholds: dict) -> list[dict]:
     return kept
 
 
-def _count(row: dict, group: str, thresholds: dict) -> tuple[int, int, int, int]:
+def _count(row: dict, group: str, thresholds: dict, by_group: bool = False) -> tuple[int, int, int, int]:
     truth = [t for t in row["truth"] if t["group"] == group]
     ignored = [i["bbox"] for i in row["ignore"] if i["group"] == group]
     checked = set(row["verified"])
@@ -163,15 +205,19 @@ def _count(row: dict, group: str, thresholds: dict) -> tuple[int, int, int, int]
         if score >= .5:
             used.add(index)
             tp += 1
-        elif any(_inside(p["bbox"], box) >= .5 for box in ignored) or not checked & set(VERIFY[p["name"]]):
+        elif (any(_inside(p["bbox"], box) >= .5 for box in ignored)
+              or not checked & (GROUPS[group]["labels"] if by_group else set(VERIFY[p["name"]]))):
             skipped += 1
         else:
             fp += 1
     return tp, fp, len(truth)-tp, skipped
 
 
-def evaluate(rows: list[dict], thresholds: dict, supported: set | None = None) -> dict:
-    """Per group at IoU 0.5. Count error is per image, over every image."""
+def evaluate(rows: list[dict], thresholds: dict, supported: set | None = None, by_group: bool = False) -> dict:
+    """Per group at IoU 0.5. Count error is per image, over every image.
+
+    `by_group` judges every model by the same rule: a fine-tuned model names only the group.
+    """
     result = {}
     supported = COCO_GROUPS if supported is None else supported
     for group in GROUPS:
@@ -182,7 +228,7 @@ def evaluate(rows: list[dict], thresholds: dict, supported: set | None = None) -
         totals = [0, 0, 0, 0]
         error = 0
         for row in rows:
-            tp, fp, fn, skipped = _count(row, group, thresholds)
+            tp, fp, fn, skipped = _count(row, group, thresholds, by_group)
             totals = [a+b for a, b in zip(totals, (tp, fp, fn, skipped))]
             error += abs(tp+fp - (tp+fn))
         tp, fp, fn, skipped = totals
@@ -194,7 +240,7 @@ def evaluate(rows: list[dict], thresholds: dict, supported: set | None = None) -
     return result
 
 
-def choose_thresholds(rows: list[dict], supported: set | None = None) -> dict:
+def choose_thresholds(rows: list[dict], supported: set | None = None, by_group: bool = False) -> dict:
     """Best F1 per group on validation rows; ties go to the higher threshold."""
     if not rows or any(r["split"] != "val" for r in rows):
         raise ValueError("Thresholds are chosen on validation rows only")
@@ -206,7 +252,7 @@ def choose_thresholds(rows: list[dict], supported: set | None = None) -> dict:
         scores = []
         for step in range(1, 20):
             threshold = round(step * .05, 2)
-            totals = [sum(v) for v in zip(*(_count(r, group, {group: threshold}) for r in rows))]
+            totals = [sum(v) for v in zip(*(_count(r, group, {group: threshold}, by_group) for r in rows))]
             tp, fp, fn = totals[:3]
             scores.append((2*tp/(2*tp+fp+fn) if tp else 0, threshold))
         chosen[group] = max(scores)[1]
@@ -328,11 +374,15 @@ def prepare_train(args) -> None:
             boxes[r["ImageID"]].append({"name": names[r["LabelName"]],
                 "bbox": [float(r["XMin"]), float(r["YMin"]), float(r["XMax"]), float(r["YMax"])],
                 "group_of": r["IsGroupOf"] == "1", "depiction": r["IsDepiction"] == "1"})
+    verified: dict = defaultdict(set)
+    for r in _read(args.train_csv / "train-annotations-human-imagelabels-boxable.csv"):
+        if r["ImageID"] in boxes:
+            verified[r["ImageID"]].add(names.get(r["LabelName"], ""))
     labels = {}
     for image_id, found in boxes.items():
-        lines = training_labels(*truth_for(found))
-        if lines:
-            labels[image_id] = lines
+        truth, ignore = truth_for(found)
+        if training_labels(truth, ignore) and drink_checked(verified[image_id]):
+            labels[image_id] = truth
     credits = {r["ImageID"]: r["Author"] for r in _read(args.train_csv / "train-images-boxable-with-rotation.csv")
                if r["ImageID"] in labels and float(r["Rotation"] or 0) == 0}
     picked = sample_ids(credits, args.count, args.seed)
@@ -342,7 +392,9 @@ def prepare_train(args) -> None:
 
     def fetch(image_id):
         path = args.output / "images" / (image_id + ".jpg")
-        data = download(IMAGE_URL.format(folder="train", id=image_id))
+        cached = args.cache / path.name if args.cache else None
+        data = (cached.read_bytes() if cached and cached.is_file()
+                else download(IMAGE_URL.format(folder="train", id=image_id)))
         path.write_bytes(data)
         with Image.open(path) as image:
             return {"id": image_id, "author": credits[image_id], "dhash": dhash(image),
@@ -355,27 +407,35 @@ def prepare_train(args) -> None:
     for row in fetched:
         if row not in kept:
             (args.output / "images" / (row["id"] + ".jpg")).unlink()
-    rows = []
-    for index, row in enumerate(kept):
-        (args.output / "labels" / (row["id"] + ".txt")).write_text("\n".join(labels[row["id"]]) + "\n",
-                                                                    encoding="utf-8")
-        # The trainer requires a test split and never trains or selects on it.
+    thresholds = (json.loads(args.thresholds.read_text(encoding="utf-8"))["validation_thresholds"]
+                  if args.thresholds else None)
+    run = _hf_detector(args)[0] if thresholds else None
+    rows, added = [], 0
+    # The trainer requires a test split and never trains or selects on it.
+    for row, split in zip(kept, holdout_split([r["author"] for r in kept])):
+        truth = labels[row["id"]]
+        if run:
+            w, h = row["width"], row["height"]
+            proposals = [(name, score, [box[0]/w, box[1]/h, box[2]/w, box[3]/h])
+                         for name, score, box in run(args.output / "images" / (row["id"] + ".jpg"))]
+            extra = pre_labels(truth, proposals, verified[row["id"]], thresholds)
+            truth, added = truth + extra, added + len(extra)
+        (args.output / "labels" / (row["id"] + ".txt")).write_text(
+            "\n".join(training_labels(truth, [])) + "\n", encoding="utf-8")
         rows.append({"image": f"images/{row['id']}.jpg", "label": f"labels/{row['id']}.txt",
-                     "split": "test" if index < 20 else "train", "width": row["width"], "height": row["height"],
+                     "split": split, "width": row["width"], "height": row["height"],
                      "camera_id": row["author"], "environment_id": row["author"], "video_id": row["author"]})
+    print("boxes added by the model:", added, flush=True)
     for row in (r for r in held if r["split"] == "val"):
         label = args.output / "labels" / (row["id"] + ".txt")
-        ids = {group: n for n, group in enumerate(GROUPS)}
-        label.write_text("".join(f"{ids[t['group']]} {(t['bbox'][0]+t['bbox'][2])/2:g} "
-                                 f"{(t['bbox'][1]+t['bbox'][3])/2:g} {t['bbox'][2]-t['bbox'][0]:g} "
-                                 f"{t['bbox'][3]-t['bbox'][1]:g}\n" for t in row["truth"]), encoding="utf-8")
-        # Authors are prefixed so that a held-out author cannot look like a training group.
+        label.write_text("".join(line + "\n" for line in _yolo(row["truth"])), encoding="utf-8")
         rows.append({"image": str((args.testset.parent / row["file"]).resolve()), "label": f"labels/{row['id']}.txt",
                      "split": "val", "width": row["width"], "height": row["height"],
-                     "camera_id": "val " + row["author"], "environment_id": "val " + row["author"],
-                     "video_id": "val " + row["author"]})
+                     "camera_id": row["author"], "environment_id": row["author"], "video_id": row["author"]})
     (args.output / "manifest.json").write_text(json.dumps({"dataset_version": "openimages-cafe-train-v1",
-        "synthetic": False, "classes": {str(n): group for n, group in enumerate(GROUPS)}, "images": rows}),
+        "synthetic": False, "classes": {str(n): group for n, group in enumerate(GROUPS)}, "images": rows,
+        "pre_labels": {"model": args.model if run else None, "boxes_added": added, "thresholds": thresholds,
+                       "labels_checked_by_owner": False}}),
         encoding="utf-8")
     print("train images:", sum(r["split"] == "train" for r in rows), flush=True)
 
@@ -520,13 +580,13 @@ def score(args) -> None:
     val = [r for r in rows if r["split"] == "val"]
     test = [r for r in rows if r["split"] == "test"]
     supported = set(saved.get("groups", COCO_GROUPS))
-    thresholds = choose_thresholds(val, supported)
-    result = {"model": saved["model"], "labels_checked_by_owner": manifest["labels_checked_by_owner"],
+    thresholds = choose_thresholds(val, supported, args.by_group)
+    result = {"model": saved["model"], "judged_by": "group" if args.by_group else "class", "labels_checked_by_owner": manifest["labels_checked_by_owner"],
               "median_ms": saved["median_ms"], "p95_ms": saved["p95_ms"],
               "gpu_peak_allocated_MiB": saved["gpu_peak_allocated_MiB"],
-              "validation_thresholds": thresholds, "test_at_validation_thresholds": evaluate(test, thresholds, supported)}
+              "validation_thresholds": thresholds, "test_at_validation_thresholds": evaluate(test, thresholds, supported, args.by_group)}
     if args.app_thresholds:
-        result["test_at_app_thresholds"] = evaluate(test, APP_THRESHOLDS)
+        result["test_at_app_thresholds"] = evaluate(test, APP_THRESHOLDS, by_group=args.by_group)
     print(json.dumps(result, indent=1))
 
 
@@ -547,6 +607,11 @@ def main() -> None:
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--count", type=int, default=2500)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--cache", type=Path, help="folder of images already downloaded")
+    p.add_argument("--thresholds", type=Path, help="score output; pre-label unchecked classes at these thresholds")
+    p.add_argument("--model", default="dfine-small", help="pre-labelling model")
+    p.add_argument("--revision")
+    p.add_argument("--imgsz", type=int, default=512)
     p = sub.add_parser("sheets")
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -566,6 +631,7 @@ def main() -> None:
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--predictions", type=Path, required=True)
     p.add_argument("--app-thresholds", action="store_true")
+    p.add_argument("--by-group", action="store_true", help="same judging rule for COCO and fine-tuned models")
     args = parser.parse_args()
     {"prepare": prepare, "prepare-train": prepare_train, "sheets": sheets, "predict": predict, "score": score}[args.command](args)
 

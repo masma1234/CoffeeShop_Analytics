@@ -8,8 +8,11 @@ from scripts.cafe_testset import (
     cafe_like,
     choose_thresholds,
     download,
+    drink_checked,
     drop_leaks,
     evaluate,
+    holdout_split,
+    pre_labels,
     sample_ids,
     training_labels,
     truth_for,
@@ -100,6 +103,15 @@ class ScoringTests(unittest.TestCase):
         false = [row([], [prediction("cafe:drink", 0, 0, .1, .1)], verified=["Mug"])]
         self.assertEqual(evaluate(false, {"drink": .5}, supported=set(GROUPS))["drink"]["fp"], 1)
 
+    def test_judging_by_group_treats_a_coco_cup_and_a_fine_tuned_drink_alike(self):
+        stray = [.5, .5, .6, .6]
+        for name in ("cup", "cafe:drink"):
+            rows = [row([CUP], [prediction(name, *stray)], verified=["Bottle"])]
+            self.assertEqual(evaluate(rows, {"drink": .5}, by_group=True)["drink"]["fp"], 1, name)
+        # Without it the COCO box is not judged, because nobody checked for cups.
+        rows = [row([CUP], [prediction("cup", *stray)], verified=["Bottle"])]
+        self.assertEqual(evaluate(rows, {"drink": .5})["drink"]["fp"], 0)
+
     def test_thresholds_are_chosen_on_validation_rows_only(self):
         rows = [row([CUP], [prediction("cup", 0, 0, .1, .1, .4), prediction("cup", .8, .8, .9, .9, .2)],
                     verified=["Coffee cup"], split="val")]
@@ -114,6 +126,32 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(training_labels([table, cup], []), ["1 0.25 0.125 0.5 0.25", "2 0.25 0.125 0.5 0.25"])
         self.assertIsNone(training_labels([table, cup], [cup]))
         self.assertIsNone(training_labels([table], []))
+
+    def test_rounding_never_puts_a_label_outside_the_picture(self):
+        boxes = [[.065913, .265, 1.0000005, .8675], [0, .75625, .999218, .998958], [-.01, .4643535, .898125, 1.02]]
+        truth = [{"group": "dining_table", "bbox": b} for b in boxes] + [{"group": "drink", "bbox": [.1, .1, .2, .2]}]
+        for line in training_labels(truth, []):
+            _, x, y, w, h = line.split()
+            x, y, w, h = map(float, (x, y, w, h))
+            self.assertTrue(0 < w and 0 < h and 0 <= x - w / 2 and x + w / 2 <= 1 and 0 <= y - h / 2 and y + h / 2 <= 1, line)
+
+    def test_only_images_where_somebody_looked_for_drinks_are_trained_on(self):
+        self.assertTrue(drink_checked({"Bottle", "Person"}))
+        self.assertFalse(drink_checked({"Food", "Person"}))
+
+    def test_a_model_fills_only_classes_nobody_checked_and_never_duplicates_a_label(self):
+        truth = [{"group": "drink", "bbox": [.1, .1, .2, .2]}, {"group": "dining_table", "bbox": [0, 0, 1, 1]}]
+        proposals = [("cup", .9, [.5, .5, .6, .6]),          # unchecked: added
+                     ("bottle", .9, [.7, .7, .8, .9]),       # somebody checked bottles: not added
+                     ("cup", .9, [.1, .1, .2, .2]),          # already labelled
+                     ("cup", .9, [.05, .05, .25, .3]),       # the vessel around a labelled drink
+                     ("person", .4, [0, 0, .3, .9]),         # below the threshold
+                     ("chair", .9, [0, 0, .1, .1])]          # not one of the groups
+        added = pre_labels(truth, proposals, {"Bottle", "Drink"}, {"person": .5, "drink": .5, "dining_table": .5})
+        self.assertEqual(added, [{"group": "drink", "bbox": [.5, .5, .6, .6]}])
+
+    def test_the_dummy_test_split_shares_no_author_with_training(self):
+        self.assertEqual(holdout_split(["a", "b", "a", "c", "d"], 2), ["train", "test", "train", "test", "train"])
 
 
 class DownloadTests(unittest.TestCase):

@@ -170,6 +170,7 @@ def parse(argv):
 def main(argv=None) -> int:
     args = parse(argv)
     os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["USE_HUB_KERNELS"] = "NO"  # no Hub code: offline eval() after train() would fail without this
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     audit = validate_dataset(str(args.data), args.minimum_examples)
