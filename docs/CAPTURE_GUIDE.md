@@ -1,58 +1,64 @@
-# Recording footage for the café pilot
+# Recording guide for your own café
 
-One page for the café owner. Nothing here is legal advice: check the rules that
-apply to your café before recording.
+For the café owner. Nothing here is legal advice.
 
-## 1. Permission and notice
+## 0. Before any recording
 
-- Get the café owner's written permission. Say who may see the footage, where it
-  is stored, and on what date it will be deleted. **The owner chooses that date.**
-- Tell staff, and put a visible notice at the entrance before recording starts.
-- Do not record toilets, changing areas or payment card keypads. No audio is needed.
+**Tell me which country the café is in.** I have not checked any country's camera rules yet,
+for customers or for staff. Do not record until those rules are checked and you follow them.
+
+Then:
+
+- Write down who may see the footage, where it is stored and the date it will be deleted.
+  You choose that date.
+- Tell staff in advance, and put a visible notice at the entrance.
+- Do not film toilets, changing areas or card keypads. Record no audio.
 - No face recognition is used and nobody is identified.
 
-## 2. Camera position
+## 1. Camera height and angle
 
-- Mount it high, looking down at the counter and pickup area. Fix it so it cannot
-  move. If it is bumped, stop and start a new recording.
-- Keep the same position for every session.
-- Cups must be large enough for the detector, which shrinks its input to 512
-  pixels wide: `cup pixels = 512 × 8 cm ÷ width of the area looked at, in cm`.
-  Aim for **at least 16** (an area up to about 2.5 m wide). A 6 m view gives only
-  about 7, which is too small; a wider view needs a counter crop set up in the
-  software. This target is a design estimate, not yet measured on café footage.
-- To count people coming in, the door must be fully visible with about one metre
-  on each side.
+These values are design estimates, not yet measured on café footage.
 
-## 3. Picture and frame rate
+- Mount the camera 2.5 to 3.5 m high, looking down at 35 to 60 degrees.
+- Each table you want counted must be fully visible, including the chairs around it.
+- One view should cover at most about 4.5 m across. A wider room needs a second camera.
+  (Drinks are looked for at 960 pixels wide: an 8 cm cup over 4.8 m is about 16 pixels.)
+- Fix the camera so it cannot move. If it is bumped, start a new recording.
+- Do not point it at a window or a bright lamp.
 
-- 1920×1080 if the recorder offers it. Aim for at least **10 frames per second**.
-  The software is only tested down to 5.
-- Keep normal lighting. Avoid a window directly behind the counter.
-- Turn off "motion-only" recording if possible.
+## 2. Picture
 
-## 4. Clocks
+- Use the highest resolution the recorder offers, at least 1920x1080.
+  The software has not been tested above 1920x1080.
+- At least 10 frames per second. Continuous recording, not "motion only".
+- Export the original files (MP4 with H.264 is best). Do not film a screen or re-compress.
+- Name files `camera_date_starttime`, for example `tables_2027-01-15_0900.mp4`.
 
-- Set the recorder and the till to the same network time. Before each session,
-  film the till's clock screen for a few seconds, and note any difference.
-- Note the time zone.
+## 3. What to record
 
-## 5. What to record
+At least 10 sessions of 10 to 20 minutes, on different days:
 
-Aim for 10 or more separate sessions of 10 to 20 minutes each, on different days:
-quiet and busy times, morning, afternoon and evening light, crowding at the
-counter, and staff restocking. Keep sessions whole; do not cut out "boring" parts.
-This is a starting proposal, not a proven sufficient amount.
+| When | Why |
+|---|---|
+| Busiest hour, morning and evening | Crowding and hidden cups |
+| A quiet hour | Empty tables and single guests |
+| Daylight and after dark | Both lightings |
+| A weekend day | Different groups |
 
-For the same periods, export the till's sales lines (CSV is fine) with time,
-item code, quantity, payment status and till number. Leave card and customer
-details out.
+- Real food and drinks on the tables: your own cups, glasses, bottles, plates and dishes.
+- Include staff serving and clearing, and tables left with used cups on them.
+- Keep whole sessions. Do not cut out dull parts.
 
-## 6. Exporting clips
+## 4. Counts to note while recording
 
-- Export the original files from the recorder. Do not film a screen, and do not
-  re-compress, speed up or add overlays.
-- MP4 (H.264) is preferred. Trimming without re-encoding is fine.
-- Name each file `camera_date_starttime`, for example `counter_2027-01-15_0900.mp4`,
-  where the time is when the first frame was captured.
-- Hand the files over on an encrypted drive. Do not send them by chat or e-mail.
+For one moment in each session, write down per table: people, drinks, plates with food.
+A person's count is what the software is compared against.
+
+## 5. Till export
+
+For the same hours, export the sales lines (CSV): time, item code, quantity, payment status,
+till number, table number if your till has one. Leave out card and customer details.
+
+## 6. Handing over
+
+Use an encrypted drive. Do not send footage by chat or e-mail. Footage never goes into Git.

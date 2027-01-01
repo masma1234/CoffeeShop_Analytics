@@ -49,3 +49,4 @@ var/
 *.db
 *.db-wal
 *.db-shm
+.venv-rfdetr/
