@@ -66,20 +66,24 @@ were set on one set of shifts and the table was measured on another, all with a 
 "Flagged" means that any check reports a difference the honest version of the same shift did
 not have. It does not mean the tool says what happened.
 
-| Case, share of shifts flagged | 50 drinks | 150 | 300 |
-|---|---|---|---|
-| Honest shift flagged (false alarm) | 8% | 9% | 10% |
-| Cancelled after payment, no manager | 100% | 100% | 100% |
-| Merchandise missing | 100% | 100% | 100% |
-| Can or bottle sold without a ticket | 98% | 98% | 98% |
-| Table left unpaid | 98% | 98% | 98% |
-| Waiter and barista together (5 coffees, 3 cans) | 100% | 100% | 99% |
-| 3 coffees without a ticket, shot counter | 51% | 25% | 17% |
-| 1 latte given to a friend | 31% | 18% | 13% |
-| 1 latte honestly spilt, not logged | 31% | 18% | 13% |
-| 1 espresso without a ticket | 5% | 4% | 3% |
-| Unpaid table hidden by a manager-approved void | 15% | 9% | 9% |
-| Waiter and barista selling their own supplies | 0% | 0% | 0% |
+| Case | Check that flags it | 50 drinks | 150 | 300 |
+|---|---|---|---|---|
+| Honest shift flagged (false alarm) | any | 8% | 9% | 10% |
+| Cancelled after payment, no manager | void without manager | 100% | 100% | 100% |
+| Merchandise missing | merchandise count | 100% | 100% | 100% |
+| Can or bottle sold without a ticket | can count | 98% | 98% | 98% |
+| Table left unpaid | open table in the till | 98% | 98% | 98% |
+| Waiter and barista together (5 coffees, 3 cans) | can count; coffee weight and shot counter | 100% | 100% | 99% |
+| 3 coffees without a ticket | coffee weight, shot counter | 51% | 25% | 17% |
+| 1 latte given to a friend | milk, coffee weight, shot counter | 31% | 18% | 13% |
+| 1 latte honestly spilt, not logged | milk, coffee weight, shot counter | 31% | 18% | 13% |
+| 1 latte honestly spilt and logged | none needed | 0% | 0% | 0% |
+| 1 espresso without a ticket | coffee weight, shot counter | 5% | 4% | 3% |
+| Unpaid table hidden by a manager-approved void | coffee weight, shot counter, milk | 15% | 9% | 9% |
+| Waiter and barista selling their own supplies | none | 0% | 0% | 0% |
+
+The token and receipt checks are tested case by case (`tests/test_shift.py`) but are not part
+of this simulation.
 
 - A catch on coffee weight or shots is weak: one drink hides inside normal waste, and more
   drinks per shift hide more. Shorter shifts and logging every remake help.

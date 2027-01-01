@@ -43,6 +43,7 @@ both rules at the same threshold; the thresholds differ because they are chosen 
 | RT-DETRv2, app thresholds | .838 / .737 | .469 / .792 | .493 / .335 | .905 / .320 | .40 | 41 | 79 |
 | RT-DETRv2, validation thresholds | .866 / .698 | .831 / .655 | .766 / .302 | .866 / .401 | .41 | 41 | 79 |
 | RT-DETRv2 two-pass, validation thresholds | .866 / .698 | .831 / .655 | .665 / .325 | .866 / .401 | .41 | 109 | 79 |
+| RT-DETRv2 two-pass, app thresholds | .838 / .737 | .469 / .792 | .473 / .308 | .905 / .320 | .40 | 109 | 79 |
 | D-FINE-S 512 | .833 / .772 | .849 / .695 | .738 / .313 | .902 / .482 | .37 | 49 | 59 |
 | RF-DETR Small | .873 / .797 | .679 / .788 | .715 / .338 | .814 / .554 | .28 | 36 | 390 |
 | RF-DETR Medium | .866 / .806 | .780 / .752 | .755 / .356 | .924 / .437 | .23 | 44 | 397 |
@@ -52,6 +53,8 @@ both rules at the same threshold; the thresholds differ because they are chosen 
 | Model | Person | Table | Drink | Plate | Food |
 |---|---|---|---|---|---|
 | RT-DETRv2 512 | .866 / .698 | .831 / .655 | .608 / .287 | cannot | .457 / .320 |
+| RT-DETRv2 two-pass, app thresholds | .838 / .737 | .469 / .792 | .321 / .308 | cannot | .457 / .320 |
+| RT-DETRv2 two-pass, validation thresholds | .866 / .698 | .831 / .655 | .393 / .325 | cannot | .457 / .320 |
 | D-FINE-S 512 | .833 / .772 | .849 / .695 | .602 / .273 | cannot | .562 / .184 |
 | D-FINE-S 640 | .844 / .767 | .891 / .650 | .629 / .277 | cannot | .556 / .095 |
 | RF-DETR Small | .873 / .797 | .679 / .788 | .604 / .279 | cannot | .508 / .296 |
@@ -62,8 +65,28 @@ Speed and memory are not like for like: RT-DETRv2 and D-FINE-S ran in float16, R
 float32 (library default, no optimised export). Memory is the peak PyTorch allocation, not
 total GPU use.
 
+The app reports food as not available in two-pass mode; its food figures here are what the
+boxes would score.
+
 COCO has no plate class. Only the fine-tuned model can find plates (42 plates in the test set).
 COCO models can name only ten kinds of food; the labels cover all food.
+
+### False boxes per image
+
+Validation thresholds.
+
+| Model | Person | Table | Drink, by class | Food, by class | Drink, by group | Food, by group | Plate |
+|---|---|---|---|---|---|---|---|
+| RT-DETRv2 512 | 0.15 | 0.18 | 0.29 | 0.16 | 0.59 | 0.98 | - |
+| RT-DETRv2 two-pass | 0.15 | 0.18 | 0.52 | 0.16 | 1.60 | 0.98 | - |
+| D-FINE-S 512 | 0.22 | 0.17 | 0.36 | 0.13 | 0.58 | 0.37 | - |
+| D-FINE-S 640 | 0.20 | 0.11 | 0.64 | 0.37 | 0.52 | 0.20 | - |
+| RF-DETR Small | 0.17 | 0.52 | 0.43 | 0.33 | 0.58 | 0.74 | - |
+| RF-DETR Medium | 0.18 | 0.29 | 0.37 | 0.09 | 0.67 | 0.21 | - |
+| D-FINE-S fine-tuned 640 | 0.24 | 0.12 | 0.81 | 0.98 | 0.81 | 0.98 | 0.10 |
+
+At the app's own thresholds the two-pass mode draws 1.09 false drink boxes per image by class
+(2.08 by group) and 1.25 false table boxes.
 
 ### What is beyond chance
 
