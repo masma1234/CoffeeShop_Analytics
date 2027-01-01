@@ -151,7 +151,7 @@ class Config:
             evidence=d["rules"]["product_evidence"]
             _keys(evidence,{"interaction_distance_pixels","movement_pixels","minimum_interaction_seconds","max_gap_seconds"})
             for field in evidence:number(evidence[field],field,.001)
-        _keys(d["model"], {"version", "weights", "metadata", "device", "load_timeout_seconds", "inference_timeout_seconds"}, {"backend","checkpoint_directory","image_size","half"})
+        _keys(d["model"], {"version", "weights", "metadata", "device", "load_timeout_seconds", "inference_timeout_seconds"}, {"backend","checkpoint_directory","image_size","half","drink_pass"})
         if d["model"].get("backend","yolo") not in {"yolo","rtdetr_v2"}:
             raise ValueError("Unsupported model backend")
         if d["model"].get("backend")=="rtdetr_v2" and not d["model"].get("checkpoint_directory"):
@@ -160,6 +160,19 @@ class Config:
             raise ValueError("Model half must be boolean")
         if type(d["model"].get("image_size",512)) is not int or not 32<=d["model"].get("image_size",512)<=2048:
             raise ValueError("Model image_size must be 32..2048")
+        if "drink_pass" in d["model"]:
+            second = d["model"]["drink_pass"]
+            _keys(second, {"image_size", "classes"})
+            if d["model"].get("backend") != "rtdetr_v2" or any(c.get("crops") for c in d["cameras"]):
+                raise ValueError("drink_pass needs the rtdetr_v2 backend and no camera crops")
+            if type(second["image_size"]) is not int or not 32 <= second["image_size"] <= 2048:
+                raise ValueError("drink_pass image_size must be 32..2048")
+            enabled = {c["name"] for c in d["classes"] if c["enabled"] and c["kind"] == "product"}
+            others = {c["name"] for c in d["classes"] if c["enabled"] and c["kind"] != "person"}
+            listed = second["classes"]
+            # Everything else enabled would be detected twice or, like food, reported while "not available".
+            if not isinstance(listed, list) or not listed or set(listed) != others or others != enabled:
+                raise ValueError("drink_pass classes must be exactly the enabled non-person product classes")
         _keys(d["pos"], {"mode", "window_seconds", "min_confidence", "quantity_tolerance", "sku_classes"}, {"terminals", "unmapped_sku"})
         if d["pos"].get("unmapped_sku", "reject") not in {"reject", "quarantine"}:
             raise ValueError("unmapped_sku must be reject or quarantine")

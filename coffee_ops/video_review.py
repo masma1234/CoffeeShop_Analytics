@@ -46,7 +46,7 @@ def probe_video(source,skip_corrupt=False):
     finally:reader.close()
 
 
-def prepare_video(source,directory,model_directory=None,device="cpu",thresholds="measured"):
+def prepare_video(source,directory,model_directory=None,device="cpu",thresholds="measured",drinks_at_960=False):
     if thresholds not in {"measured","uniform"}:raise ValueError("thresholds must be measured or uniform")
     values=MEASURED_THRESHOLDS if thresholds=="measured" else {name:.25 for name in MEASURED_THRESHOLDS}
     destination=Path(directory).resolve()
@@ -66,6 +66,13 @@ def prepare_video(source,directory,model_directory=None,device="cpu",thresholds=
     digest=file_hash(str(model/"model.safetensors"));version="rtdetr-v2-"+digest[:12]
     cfg["model"].update(backend="rtdetr_v2",version=version,weights=str(model/"model.safetensors"),
         metadata=str(destination/"model_metadata.json"),checkpoint_directory=str(model),device=device,image_size=512,half=device.startswith("cuda"))
+    if drinks_at_960:
+        # Second pass for drinks only. Food is switched off until there is footage of real food,
+        # and table numbers then come from the owner's zones, not from "diningtable" boxes.
+        drinks=[c["name"] for c in cfg["classes"] if c["name"] in {"bottle","wine glass","cup"}]
+        for c in cfg["classes"]:
+            c["enabled"]=c["name"]=="person" or c["name"] in drinks
+        cfg["model"]["drink_pass"]={"image_size":960,"classes":drinks}
     cfg["pos"].update(mode="camera_only",sku_classes={})
     cfg["tracker"].update(max_distance_pixels=max(20,round(info["width"]*.05)),max_speed_widths_per_second=.5)
     cfg["rules"]["authorized_product_zones"]={};cfg["rules"]["movement_seconds"]=.5;cfg["rules"]["low_confidence"]=.15

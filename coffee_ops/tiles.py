@@ -74,6 +74,7 @@ def object_pixels(config, camera_id: str, view_width_cm: float, object_cm: float
     camera, model = config.camera(camera_id), config.data["model"]
     backend = model.get("backend", "yolo")
     image_size = model.get("image_size", 512 if backend == "rtdetr_v2" else 640)
+    image_size = model.get("drink_pass", {}).get("image_size", image_size)  # the size that sees cups
     source_pixels = camera["width"] * object_cm / view_width_cm
     regions = [("full_frame", 0, 0, camera["width"], camera["height"])]
     regions += [(f"crop_{i}", *crop) for i, crop in enumerate(camera.get("crops", []))]

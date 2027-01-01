@@ -82,6 +82,24 @@ Low-score raw proposals are kept in data exports instead of flooding the overlay
 being treated as independently accepted people. Confidence is not a calibrated
 preparation/handover probability.
 
+### Optional second pass for drinks
+
+Off by default. `prepare-video --drinks-at-960` runs each frame twice with one
+loaded model: people at 512, then `bottle`, `wine glass` and `cup` at 960. It
+writes `model.drink_pass` to the configuration. It needs the `rtdetr_v2` backend
+and no camera `crops`.
+
+- Thresholds do not change. They were measured at 512, not at 960.
+- Each table record gains `drinks` and `food`. `drinks` is `null` on an
+  unreliable frame. One object tracked as two drink classes counts once.
+- `food` is `"not available"`: food and dining-table classes are switched off
+  until there is footage with real food. Table numbers come from your zones.
+- The annotated video shows `people` and `drinks` at each table and drops the
+  per-track and event text.
+- A drink track that already exists is kept alive by weak boxes, as for people,
+  so a table can show more drinks than there are boxes above the threshold.
+- The second pass costs time: measure it on your machine before live use.
+
 ## Table zone proposals
 
 The model can suggest table zones. A suggestion is never used until you confirm it.

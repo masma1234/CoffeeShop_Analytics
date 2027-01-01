@@ -114,7 +114,8 @@ def _validate_rtdetr_checkpoint(directory: str, weights: str, names: dict[int, s
 
 
 def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, enabled: set,
-                   device: str, threshold: float, image_size: int, half: bool) -> None:
+                   device: str, threshold: float, image_size: int, half: bool,
+                   drink_pass: tuple[int, set] | None = None) -> None:
     try:
         import os
         import sys
@@ -136,17 +137,20 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
             raise ValueError("RT-DETR architecture or embedded catalog differs from configuration")
         connection.send(("loading", "processor_load"))
         processor=rtdetr_image_processor_class().from_pretrained(root,local_files_only=True)
-        processor.size={"height":image_size,"width":image_size}
         connection.send(("loading", "device_setup"))
         # The explicit receiver preserves HF's device-transfer guards and avoids
         # its 5.x decorator exposing an unbound "self" to static type checkers.
         model=RTDetrV2ForObjectDetection.to(model,device=device).eval()
         half=half and device.startswith("cuda")
         if half:model.half()
-        connection.send(("ready",None))
-        while True:
-            frame=connection.recv()
-            if frame is None:break
+        # (input size, classes taken from that pass). drink_pass moves its classes to a second pass.
+        passes=[(image_size,enabled)]
+        if drink_pass is not None:
+            second_size,second_classes=drink_pass
+            passes=[(image_size,enabled-second_classes),(second_size,second_classes)]
+
+        def infer(frame,size,wanted):
+            processor.size={"height":size,"width":size}
             height,width=frame.shape[:2]
             batch=processor(images=Image.fromarray(frame[:,:,::-1]),return_tensors="pt").to(device)
             if half:batch["pixel_values"]=batch["pixel_values"].half()
@@ -155,10 +159,17 @@ def _rtdetr_worker(connection: Any, directory: str, weights: str, names: dict, e
                 target_sizes=[(height,width)])[0]
             detections=[]
             for b,c,s in zip(prediction["boxes"].cpu().tolist(),prediction["labels"].cpu().tolist(),prediction["scores"].cpu().tolist()):
-                if c not in enabled:continue
+                if c not in wanted:continue
                 x1,y1,x2,y2=b
                 box=(max(0.,min(width,x1)),max(0.,min(height,y1)),max(0.,min(width,x2)),max(0.,min(height,y2)))
                 if box[2]>box[0] and box[3]>box[1]:detections.append(Detection(int(c),box,float(s)))
+            return detections
+
+        connection.send(("ready",None))
+        while True:
+            frame=connection.recv()
+            if frame is None:break
+            detections=[d for size,wanted in passes for d in infer(frame,size,wanted)]
             reported=suppress_duplicates([d for d in detections if d.confidence>=threshold],SAME_CLASS_IOU)
             connection.send(("ok",{"detections":reported,"proposals":detections,"proposal_confidence_floor":.001,"gpu_peak_allocated_bytes":
                 torch.cuda.max_memory_allocated(device) if device.startswith("cuda") else None}))
@@ -191,9 +202,11 @@ class YOLODetector:
         arguments: tuple[Any, ...]
         target: Callable[..., None]
         if cfg.get("backend","yolo")=="rtdetr_v2":
+            second=cfg.get("drink_pass")
             arguments=(child,str(config.path(cfg["checkpoint_directory"])),str(config.path(cfg["weights"])),names,
                        {cid for cid,c in config.catalog.items() if c["enabled"]},cfg["device"],floor,
-                       cfg.get("image_size",512),cfg.get("half",False))
+                       cfg.get("image_size",512),cfg.get("half",False),
+                       second and (second["image_size"],{cid for cid,name in names.items() if name in second["classes"]}))
             target=_rtdetr_worker
         else:
             arguments=(child,str(config.path(cfg["weights"])),names,cfg["device"],floor,

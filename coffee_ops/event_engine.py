@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .config import Config
+from .detector import SAME_CLASS_IOU
 from .schema import Observation, key, stamp
 from .tracker import iou
 from .traffic import TrafficEngine, box_meets_line
@@ -142,8 +143,18 @@ class EventEngine:
             doubt = not people and any(contains(table.zone["polygon"], point) for point in points)
             if doubt:
                 doubtful_zones.append(zid)
-            states.append(table.update(ts, people, products,
-                                       reliable and not ambiguous and not doubt and person_detection_enabled))
+            record = table.update(ts, people, products,
+                                  reliable and not ambiguous and not doubt and person_detection_enabled)
+            if "drink_pass" in self.config.data["model"]:
+                # Only drinks are enabled as products then. An unreliable frame saw nothing: unknown, not zero.
+                # One object can be tracked as two drink classes (cup and wine glass): count it once.
+                counted: list = []
+                for t in sorted(members, key=lambda t: t.confidence, reverse=True):
+                    if (self.config.catalog[t.class_id]["kind"] == "product" and not t.missed
+                            and all(iou(t.bbox, box) <= SAME_CLASS_IOU for box in counted)):
+                        counted.append(t.bbox)
+                record.update(drinks=len(counted) if reliable else None, food="not available")
+            states.append(record)
         # Counters and pickup points follow the table rule: a confident person there answers it.
         for zone in self.zones:
             if zone["kind"] in {"counter", "pickup"} and any(contains(zone["polygon"], p) for p in points) and not any(

@@ -60,6 +60,8 @@ def parser() -> argparse.ArgumentParser:
     prepare.add_argument("--directory", required=True)
     prepare.add_argument("--model-dir")
     prepare.add_argument("--device", default="cpu")
+    prepare.add_argument("--drinks-at-960", action="store_true",
+                         help="Second pass at 960 for bottle/wine glass/cup; food is then not available")
     prepare.add_argument("--thresholds", choices=["measured", "uniform"], default="measured",
                          help="measured: public-calibration values for person/bottle/cup; uniform: 0.25")
     video = sub.add_parser("annotate-video", help="Local PTS-preserving MP4, event exports and processing summary")
@@ -198,7 +200,7 @@ def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None
                      os.environ.get("COFFEE_OPS_API_TOKEN",""),args.port)
     if cmd == "prepare-video":
         from .video_review import prepare_video
-        return prepare_video(args.source,args.directory,args.model_dir,args.device,args.thresholds)
+        return prepare_video(args.source,args.directory,args.model_dir,args.device,args.thresholds,args.drinks_at_960)
     if cmd == "annotate-video":
         from .video_review import review_video
         return review_video(config,args.source,args.directory,args.camera,args.run_id,args.start,

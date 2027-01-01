@@ -86,7 +86,8 @@ def current_status(store: SQLiteStore, camera_id: str) -> dict:
                   and health.get("processed_frames", 0) > 0 and age is not None and 0 <= age < 60
                   and health["run_id"] == sample["run_id"] == observation["run_id"])
     if not active:
-        tables = [{**t, "status": "unknown", "people": None, "full": None if t["full"] is None else False, "confidence": 0} for t in tables]
+        tables = [{**t, "status": "unknown", "people": None, "full": None if t["full"] is None else False, "confidence": 0,
+                   **({"drinks": None} if "drinks" in t else {})} for t in tables]
     known = sum(t["status"] != "unknown" for t in tables)
     frame = store.latest("frames", "camera_id", camera_id) if active else None  # None: nothing is known now
     uncertain = {f"uncertain_{k}": None if frame is None else frame.get(f"uncertain_{k}", []) for k in ("zones", "lines")}
