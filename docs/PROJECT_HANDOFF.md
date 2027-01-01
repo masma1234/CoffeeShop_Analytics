@@ -147,6 +147,9 @@ run passed in 107.817 seconds. The failed attempts remain recorded. Keep runtime
 bytecode in the retained environment; removing every cache harms cold startup.
 All 12 temporarily stopped Docker containers were restored and checked healthy.
 
+Later note (2027-01-01): the owner raised the unit-suite deadline to 300 seconds.
+The Windows video CI job had timed out at 180 seconds with 373 tests.
+
 Native/tiny-model tests establish integration behavior. Neither those tests nor
 the 30-image parity sample establish cafe accuracy or sustained capacity.
 

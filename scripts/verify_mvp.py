@@ -12,11 +12,11 @@ from pathlib import Path
 
 
 def run_unit_suite(root: Path, output: Path) -> int:
-    """Preserve partial evidence on timeout and keep the existing 180s gate."""
+    """Preserve partial evidence on timeout and enforce the owner-set 300s gate."""
     command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
     timed_out = False
     try:
-        tests = subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=180)
+        tests = subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=300)
         code, stdout, stderr = tests.returncode, tests.stdout, tests.stderr
     except subprocess.TimeoutExpired as exc:
         code, stdout, stderr, timed_out = 124, exc.stdout or "", exc.stderr or "", True
@@ -25,9 +25,9 @@ def run_unit_suite(root: Path, output: Path) -> int:
     log = decoded(stdout) + decoded(stderr)
     (output / "tests.txt").write_text(log, encoding="utf-8")
     (output / "unit-suite.json").write_text(json.dumps({"exit_code": code,
-        "timed_out": timed_out, "deadline_seconds": 180}, indent=2) + "\n", encoding="utf-8")
+        "timed_out": timed_out, "deadline_seconds": 300}, indent=2) + "\n", encoding="utf-8")
     if code:
-        print("Unit suite exceeded its 180s deadline" if timed_out else log)
+        print("Unit suite exceeded its 300s deadline" if timed_out else log)
     return code
 
 
