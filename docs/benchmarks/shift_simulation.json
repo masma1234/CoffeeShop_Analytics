@@ -1,0 +1,674 @@
+[
+ {
+  "drinks_per_shift": 50,
+  "shifts": 2000,
+  "shot_counter": true,
+  "honest": {
+   "shifts_with_any_difference": 0.0835,
+   "by_check": {
+    "cash": 0.022,
+    "open_table": 0.0235,
+    "shot_counter": 0.012,
+    "stock": 0.071
+   }
+  },
+  "scenarios": {
+   "unrecorded_sale": {
+    "caught": 0.054,
+    "by": {
+     "shot_counter": 0.024,
+     "stock coffee_g": 0.0445
+    }
+   },
+   "unrecorded_sales_x3": {
+    "caught": 0.5065,
+    "by": {
+     "shot_counter": 0.327,
+     "stock coffee_g": 0.488
+    }
+   },
+   "unrecorded_can_sale": {
+    "caught": 0.979,
+    "by": {
+     "stock cans": 0.979
+    }
+   },
+   "free_drink_to_friend": {
+    "caught": 0.3135,
+    "by": {
+     "shot_counter": 0.1275,
+     "stock coffee_g": 0.166,
+     "stock milk_ml": 0.2175
+    }
+   },
+   "void_after_payment": {
+    "caught": 1.0,
+    "by": {
+     "shot_counter": 0.0565,
+     "stock coffee_g": 0.083,
+     "stock milk_ml": 0.0715,
+     "stock takeaway_cups": 0.018,
+     "void_or_refund": 1.0
+    }
+   },
+   "waiter_and_barista": {
+    "caught": 1.0,
+    "by": {
+     "shot_counter": 0.988,
+     "stock cans": 0.979,
+     "stock coffee_g": 0.9795
+    }
+   },
+   "pair_with_own_supplies": {
+    "caught": 0.0,
+    "by": {}
+   },
+   "unpaid_customer": {
+    "caught": 0.9765,
+    "by": {
+     "open_table": 0.9765
+    }
+   },
+   "unpaid_hidden_by_approved_void": {
+    "caught": 0.1465,
+    "by": {
+     "shot_counter": 0.0565,
+     "stock coffee_g": 0.083,
+     "stock milk_ml": 0.0715,
+     "stock takeaway_cups": 0.018
+    }
+   },
+   "stolen_merchandise": {
+    "caught": 1.0,
+    "by": {
+     "stock mugs": 1.0
+    }
+   },
+   "honest_spill_unlogged": {
+    "caught": 0.3135,
+    "by": {
+     "shot_counter": 0.1275,
+     "stock coffee_g": 0.166,
+     "stock milk_ml": 0.2175
+    }
+   },
+   "honest_spill_logged": {
+    "caught": 0.0,
+    "by": {}
+   }
+  },
+  "tolerances": {
+   "coffee_g": {
+    "fixed": 29
+   },
+   "milk_ml": {
+    "fixed": 291
+   },
+   "cash": {
+    "fixed": 200
+   },
+   "shots": {
+    "fixed": 3
+   },
+   "takeaway_cups": {
+    "fixed": 1
+   }
+  }
+ },
+ {
+  "drinks_per_shift": 50,
+  "shifts": 2000,
+  "shot_counter": false,
+  "honest": {
+   "shifts_with_any_difference": 0.0835,
+   "by_check": {
+    "cash": 0.022,
+    "open_table": 0.0235,
+    "stock": 0.071
+   }
+  },
+  "scenarios": {
+   "unrecorded_sale": {
+    "caught": 0.0445,
+    "by": {
+     "stock coffee_g": 0.0445
+    }
+   },
+   "unrecorded_sales_x3": {
+    "caught": 0.488,
+    "by": {
+     "stock coffee_g": 0.488
+    }
+   },
+   "unrecorded_can_sale": {
+    "caught": 0.979,
+    "by": {
+     "stock cans": 0.979
+    }
+   },
+   "free_drink_to_friend": {
+    "caught": 0.3095,
+    "by": {
+     "stock coffee_g": 0.166,
+     "stock milk_ml": 0.2175
+    }
+   },
+   "void_after_payment": {
+    "caught": 1.0,
+    "by": {
+     "stock coffee_g": 0.083,
+     "stock milk_ml": 0.0715,
+     "stock takeaway_cups": 0.018,
+     "void_or_refund": 1.0
+    }
+   },
+   "waiter_and_barista": {
+    "caught": 1.0,
+    "by": {
+     "stock cans": 0.979,
+     "stock coffee_g": 0.9795
+    }
+   },
+   "pair_with_own_supplies": {
+    "caught": 0.0,
+    "by": {}
+   },
+   "unpaid_customer": {
+    "caught": 0.9765,
+    "by": {
+     "open_table": 0.9765
+    }
+   },
+   "unpaid_hidden_by_approved_void": {
+    "caught": 0.14,
+    "by": {
+     "stock coffee_g": 0.083,
+     "stock milk_ml": 0.0715,
+     "stock takeaway_cups": 0.018
+    }
+   },
+   "stolen_merchandise": {
+    "caught": 1.0,
+    "by": {
+     "stock mugs": 1.0
+    }
+   },
+   "honest_spill_unlogged": {
+    "caught": 0.3095,
+    "by": {
+     "stock coffee_g": 0.166,
+     "stock milk_ml": 0.2175
+    }
+   },
+   "honest_spill_logged": {
+    "caught": 0.0,
+    "by": {}
+   }
+  },
+  "tolerances": {
+   "coffee_g": {
+    "fixed": 29
+   },
+   "milk_ml": {
+    "fixed": 291
+   },
+   "cash": {
+    "fixed": 200
+   },
+   "shots": {
+    "fixed": 3
+   },
+   "takeaway_cups": {
+    "fixed": 1
+   }
+  }
+ },
+ {
+  "drinks_per_shift": 150,
+  "shifts": 2000,
+  "shot_counter": true,
+  "honest": {
+   "shifts_with_any_difference": 0.0905,
+   "by_check": {
+    "cash": 0.026,
+    "open_table": 0.0215,
+    "shot_counter": 0.0205,
+    "stock": 0.072
+   }
+  },
+  "scenarios": {
+   "unrecorded_sale": {
+    "caught": 0.045,
+    "by": {
+     "shot_counter": 0.0295,
+     "stock coffee_g": 0.03
+    }
+   },
+   "unrecorded_sales_x3": {
+    "caught": 0.2525,
+    "by": {
+     "shot_counter": 0.2125,
+     "stock coffee_g": 0.2175
+    }
+   },
+   "unrecorded_can_sale": {
+    "caught": 0.9785,
+    "by": {
+     "stock cans": 0.9785
+    }
+   },
+   "free_drink_to_friend": {
+    "caught": 0.1785,
+    "by": {
+     "shot_counter": 0.0955,
+     "stock coffee_g": 0.099,
+     "stock milk_ml": 0.0905
+    }
+   },
+   "void_after_payment": {
+    "caught": 1.0,
+    "by": {
+     "shot_counter": 0.0485,
+     "stock coffee_g": 0.0505,
+     "stock milk_ml": 0.0285,
+     "stock takeaway_cups": 0.009,
+     "void_or_refund": 1.0
+    }
+   },
+   "waiter_and_barista": {
+    "caught": 0.995,
+    "by": {
+     "shot_counter": 0.6835,
+     "stock cans": 0.9785,
+     "stock coffee_g": 0.663
+    }
+   },
+   "pair_with_own_supplies": {
+    "caught": 0.0,
+    "by": {}
+   },
+   "unpaid_customer": {
+    "caught": 0.9785,
+    "by": {
+     "open_table": 0.9785
+    }
+   },
+   "unpaid_hidden_by_approved_void": {
+    "caught": 0.09,
+    "by": {
+     "shot_counter": 0.0485,
+     "stock coffee_g": 0.0505,
+     "stock milk_ml": 0.0285,
+     "stock takeaway_cups": 0.009
+    }
+   },
+   "stolen_merchandise": {
+    "caught": 1.0,
+    "by": {
+     "stock mugs": 1.0
+    }
+   },
+   "honest_spill_unlogged": {
+    "caught": 0.1785,
+    "by": {
+     "shot_counter": 0.0955,
+     "stock coffee_g": 0.099,
+     "stock milk_ml": 0.0905
+    }
+   },
+   "honest_spill_logged": {
+    "caught": 0.0,
+    "by": {}
+   }
+  },
+  "tolerances": {
+   "coffee_g": {
+    "fixed": 50
+   },
+   "milk_ml": {
+    "fixed": 496
+   },
+   "cash": {
+    "fixed": 250
+   },
+   "shots": {
+    "fixed": 5
+   },
+   "takeaway_cups": {
+    "fixed": 2
+   }
+  }
+ },
+ {
+  "drinks_per_shift": 150,
+  "shifts": 2000,
+  "shot_counter": false,
+  "honest": {
+   "shifts_with_any_difference": 0.089,
+   "by_check": {
+    "cash": 0.026,
+    "open_table": 0.0215,
+    "stock": 0.072
+   }
+  },
+  "scenarios": {
+   "unrecorded_sale": {
+    "caught": 0.03,
+    "by": {
+     "stock coffee_g": 0.03
+    }
+   },
+   "unrecorded_sales_x3": {
+    "caught": 0.2175,
+    "by": {
+     "stock coffee_g": 0.2175
+    }
+   },
+   "unrecorded_can_sale": {
+    "caught": 0.9785,
+    "by": {
+     "stock cans": 0.9785
+    }
+   },
+   "free_drink_to_friend": {
+    "caught": 0.162,
+    "by": {
+     "stock coffee_g": 0.099,
+     "stock milk_ml": 0.0905
+    }
+   },
+   "void_after_payment": {
+    "caught": 1.0,
+    "by": {
+     "stock coffee_g": 0.0505,
+     "stock milk_ml": 0.0285,
+     "stock takeaway_cups": 0.009,
+     "void_or_refund": 1.0
+    }
+   },
+   "waiter_and_barista": {
+    "caught": 0.994,
+    "by": {
+     "stock cans": 0.9785,
+     "stock coffee_g": 0.663
+    }
+   },
+   "pair_with_own_supplies": {
+    "caught": 0.0,
+    "by": {}
+   },
+   "unpaid_customer": {
+    "caught": 0.9785,
+    "by": {
+     "open_table": 0.9785
+    }
+   },
+   "unpaid_hidden_by_approved_void": {
+    "caught": 0.077,
+    "by": {
+     "stock coffee_g": 0.0505,
+     "stock milk_ml": 0.0285,
+     "stock takeaway_cups": 0.009
+    }
+   },
+   "stolen_merchandise": {
+    "caught": 1.0,
+    "by": {
+     "stock mugs": 1.0
+    }
+   },
+   "honest_spill_unlogged": {
+    "caught": 0.162,
+    "by": {
+     "stock coffee_g": 0.099,
+     "stock milk_ml": 0.0905
+    }
+   },
+   "honest_spill_logged": {
+    "caught": 0.0,
+    "by": {}
+   }
+  },
+  "tolerances": {
+   "coffee_g": {
+    "fixed": 50
+   },
+   "milk_ml": {
+    "fixed": 496
+   },
+   "cash": {
+    "fixed": 250
+   },
+   "shots": {
+    "fixed": 5
+   },
+   "takeaway_cups": {
+    "fixed": 2
+   }
+  }
+ },
+ {
+  "drinks_per_shift": 300,
+  "shifts": 2000,
+  "shot_counter": true,
+  "honest": {
+   "shifts_with_any_difference": 0.0995,
+   "by_check": {
+    "cash": 0.0135,
+    "open_table": 0.017,
+    "shot_counter": 0.0165,
+    "stock": 0.09
+   }
+  },
+  "scenarios": {
+   "unrecorded_sale": {
+    "caught": 0.0295,
+    "by": {
+     "shot_counter": 0.0155,
+     "stock coffee_g": 0.022
+    }
+   },
+   "unrecorded_sales_x3": {
+    "caught": 0.172,
+    "by": {
+     "shot_counter": 0.1205,
+     "stock coffee_g": 0.1475
+    }
+   },
+   "unrecorded_can_sale": {
+    "caught": 0.984,
+    "by": {
+     "stock cans": 0.984
+    }
+   },
+   "free_drink_to_friend": {
+    "caught": 0.1335,
+    "by": {
+     "shot_counter": 0.0465,
+     "stock coffee_g": 0.0725,
+     "stock milk_ml": 0.0655
+    }
+   },
+   "void_after_payment": {
+    "caught": 1.0,
+    "by": {
+     "shot_counter": 0.028,
+     "stock coffee_g": 0.0415,
+     "stock milk_ml": 0.021,
+     "stock takeaway_cups": 0.0315,
+     "void_or_refund": 1.0
+    }
+   },
+   "waiter_and_barista": {
+    "caught": 0.991,
+    "by": {
+     "shot_counter": 0.3915,
+     "stock cans": 0.984,
+     "stock coffee_g": 0.4395
+    }
+   },
+   "pair_with_own_supplies": {
+    "caught": 0.0,
+    "by": {}
+   },
+   "unpaid_customer": {
+    "caught": 0.983,
+    "by": {
+     "open_table": 0.983
+    }
+   },
+   "unpaid_hidden_by_approved_void": {
+    "caught": 0.0935,
+    "by": {
+     "shot_counter": 0.028,
+     "stock coffee_g": 0.0415,
+     "stock milk_ml": 0.021,
+     "stock takeaway_cups": 0.0315
+    }
+   },
+   "stolen_merchandise": {
+    "caught": 1.0,
+    "by": {
+     "stock mugs": 1.0
+    }
+   },
+   "honest_spill_unlogged": {
+    "caught": 0.1335,
+    "by": {
+     "shot_counter": 0.0465,
+     "stock coffee_g": 0.0725,
+     "stock milk_ml": 0.0655
+    }
+   },
+   "honest_spill_logged": {
+    "caught": 0.0,
+    "by": {}
+   }
+  },
+  "tolerances": {
+   "coffee_g": {
+    "fixed": 74
+   },
+   "milk_ml": {
+    "fixed": 695
+   },
+   "cash": {
+    "fixed": 350
+   },
+   "shots": {
+    "fixed": 8
+   },
+   "takeaway_cups": {
+    "fixed": 2
+   }
+  }
+ },
+ {
+  "drinks_per_shift": 300,
+  "shifts": 2000,
+  "shot_counter": false,
+  "honest": {
+   "shifts_with_any_difference": 0.098,
+   "by_check": {
+    "cash": 0.0135,
+    "open_table": 0.017,
+    "stock": 0.09
+   }
+  },
+  "scenarios": {
+   "unrecorded_sale": {
+    "caught": 0.022,
+    "by": {
+     "stock coffee_g": 0.022
+    }
+   },
+   "unrecorded_sales_x3": {
+    "caught": 0.1475,
+    "by": {
+     "stock coffee_g": 0.1475
+    }
+   },
+   "unrecorded_can_sale": {
+    "caught": 0.984,
+    "by": {
+     "stock cans": 0.984
+    }
+   },
+   "free_drink_to_friend": {
+    "caught": 0.121,
+    "by": {
+     "stock coffee_g": 0.0725,
+     "stock milk_ml": 0.0655
+    }
+   },
+   "void_after_payment": {
+    "caught": 1.0,
+    "by": {
+     "stock coffee_g": 0.0415,
+     "stock milk_ml": 0.021,
+     "stock takeaway_cups": 0.0315,
+     "void_or_refund": 1.0
+    }
+   },
+   "waiter_and_barista": {
+    "caught": 0.9905,
+    "by": {
+     "stock cans": 0.984,
+     "stock coffee_g": 0.4395
+    }
+   },
+   "pair_with_own_supplies": {
+    "caught": 0.0,
+    "by": {}
+   },
+   "unpaid_customer": {
+    "caught": 0.983,
+    "by": {
+     "open_table": 0.983
+    }
+   },
+   "unpaid_hidden_by_approved_void": {
+    "caught": 0.084,
+    "by": {
+     "stock coffee_g": 0.0415,
+     "stock milk_ml": 0.021,
+     "stock takeaway_cups": 0.0315
+    }
+   },
+   "stolen_merchandise": {
+    "caught": 1.0,
+    "by": {
+     "stock mugs": 1.0
+    }
+   },
+   "honest_spill_unlogged": {
+    "caught": 0.121,
+    "by": {
+     "stock coffee_g": 0.0725,
+     "stock milk_ml": 0.0655
+    }
+   },
+   "honest_spill_logged": {
+    "caught": 0.0,
+    "by": {}
+   }
+  },
+  "tolerances": {
+   "coffee_g": {
+    "fixed": 74
+   },
+   "milk_ml": {
+    "fixed": 695
+   },
+   "cash": {
+    "fixed": 350
+   },
+   "shots": {
+    "fixed": 8
+   },
+   "takeaway_cups": {
+    "fixed": 2
+   }
+  }
+ }
+]

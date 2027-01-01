@@ -96,6 +96,9 @@ def parser() -> argparse.ArgumentParser:
     pos = sub.add_parser("import-pos")
     pos.add_argument("--file", required=True)
     sub.add_parser("reconcile")
+    shift = sub.add_parser("shift-check", help="End-of-shift differences from tickets, tokens, cash and stock")
+    shift.add_argument("--shift", required=True, help="shift JSON: menu, cash count, stock, tokens, log")
+    shift.add_argument("--pos", required=True, help="till export, CSV or JSON")
     report = sub.add_parser("report")
     report.add_argument("--date", required=True)
     business = sub.add_parser("business-report", help="Local business day; UTC report command remains available")
@@ -179,6 +182,9 @@ def read_json(path: str) -> Any:
 
 def dispatch(args: argparse.Namespace, config: Config, store: SQLiteStore | None) -> object:
     cmd = args.command
+    if cmd == "shift-check":
+        from .shift import check_shift, load_shift
+        return check_shift(*load_shift(args.shift, args.pos))
     if cmd == "doctor":
         from .health import backend_health
         return backend_health()
@@ -358,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileExistsError(f"Output artifact already exists: {output}")
             output.parent.mkdir(parents=True, exist_ok=True)
         config = Config.load(args.config)
-        pure_commands = {"pilot-evaluate", "check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames", "propose-table-zones", "apply-table-zones"}
+        pure_commands = {"pilot-evaluate", "check-camera", "doctor", "validate-config", "make-demo", "extract-frames", "validate-dataset", "split-dataset", "prune-evidence", "serve", "evaluate-events", "prepare-video", "annotate-video", "evaluate-video-frames", "propose-table-zones", "apply-table-zones", "shift-check"}
         if args.command not in pure_commands:
             store = SQLiteStore(args.db or config.path(config.data["storage"]["path"]))
         result = dispatch(args, config, store)
