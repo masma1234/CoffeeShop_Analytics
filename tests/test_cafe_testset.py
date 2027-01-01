@@ -1,13 +1,17 @@
 """Public cafe test set: labels, leakage and scoring rules."""
+import io
 import unittest
+import urllib.error
 
 from scripts.cafe_testset import (
     GROUPS,
     cafe_like,
     choose_thresholds,
+    download,
     drop_leaks,
     evaluate,
     sample_ids,
+    training_labels,
     truth_for,
 )
 
@@ -88,12 +92,51 @@ class ScoringTests(unittest.TestCase):
         self.assertIsNone(result["plate"]["recall"])
         self.assertEqual(GROUPS["plate"]["model_names"], set())
 
+    def test_a_fine_tuned_model_names_the_groups_and_can_find_plates(self):
+        plate = {"group": "plate", "bbox": [0, 0, .1, .1]}
+        rows = [row([plate], [prediction("cafe:plate", 0, 0, .1, .1)], verified=["Plate"])]
+        result = evaluate(rows, {"plate": .5}, supported=set(GROUPS))["plate"]
+        self.assertEqual((result["supported"], result["tp"], result["recall"]), (True, 1, 1))
+        false = [row([], [prediction("cafe:drink", 0, 0, .1, .1)], verified=["Mug"])]
+        self.assertEqual(evaluate(false, {"drink": .5}, supported=set(GROUPS))["drink"]["fp"], 1)
+
     def test_thresholds_are_chosen_on_validation_rows_only(self):
         rows = [row([CUP], [prediction("cup", 0, 0, .1, .1, .4), prediction("cup", .8, .8, .9, .9, .2)],
                     verified=["Coffee cup"], split="val")]
         self.assertEqual(choose_thresholds(rows)["drink"], .4)
         with self.assertRaisesRegex(ValueError, "validation"):
             choose_thresholds([row(split="test")])
+
+
+class TrainingTests(unittest.TestCase):
+    def test_only_cafe_images_without_unlabelled_crowds_are_trained_on(self):
+        table, cup = ({"group": g, "bbox": [0, 0, .5, .25]} for g in ("dining_table", "drink"))
+        self.assertEqual(training_labels([table, cup], []), ["1 0.25 0.125 0.5 0.25", "2 0.25 0.125 0.5 0.25"])
+        self.assertIsNone(training_labels([table, cup], [cup]))
+        self.assertIsNone(training_labels([table], []))
+
+
+class DownloadTests(unittest.TestCase):
+    def test_a_dropped_connection_is_retried_and_a_missing_file_is_not(self):
+        calls = []
+
+        def flaky(url, timeout):
+            calls.append(url)
+            if len(calls) < 3:
+                raise urllib.error.URLError(TimeoutError("handshake timed out"))
+            return io.BytesIO(b"image")
+
+        self.assertEqual(download("u", opener=flaky, sleep=lambda seconds: None), b"image")
+        self.assertEqual(len(calls), 3)
+
+        def missing(url, timeout):
+            calls.append(url)
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+        calls.clear()
+        with self.assertRaises(urllib.error.HTTPError):
+            download("u", opener=missing, sleep=lambda seconds: None)
+        self.assertEqual(len(calls), 1)
 
 
 class LeakTests(unittest.TestCase):

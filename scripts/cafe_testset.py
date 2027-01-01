@@ -15,9 +15,11 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import random
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -58,8 +60,13 @@ GROUPS = {
     "plate": {"labels": {"Plate", "Saucer"}, "model_names": set()},  # COCO has no plate class
     "food": {"labels": set(FOOD), "model_names": FOOD_MODEL},
 }
+# A fine-tuned model answers with the group itself, under this prefix.
+for _group, _spec in GROUPS.items():
+    VERIFY["cafe:" + _group] = tuple(_spec["labels"])
 GROUP_OF_LABEL = {label: group for group, spec in GROUPS.items() for label in spec["labels"]}
 GROUP_OF_MODEL = {name: group for group, spec in GROUPS.items() for name in spec["model_names"]}
+GROUP_OF_MODEL.update({"cafe:" + group: group for group in GROUPS})
+COCO_GROUPS = {group for group, spec in GROUPS.items() if spec["model_names"]}
 
 
 def _inside(inner, outer) -> float:
@@ -95,6 +102,15 @@ def cafe_like(truth: list[dict]) -> bool:
     return "dining_table" in groups and bool(groups & {"drink", "food", "plate"})
 
 
+def training_labels(truth: list[dict], ignore: list[dict]) -> list[str] | None:
+    """YOLO lines, or None: a trainer cannot skip a crowd region, so it would learn it as background."""
+    if ignore or not cafe_like(truth):
+        return None
+    ids = {group: index for index, group in enumerate(GROUPS)}
+    return [f"{ids[t['group']]} {(b[0]+b[2])/2:g} {(b[1]+b[3])/2:g} {b[2]-b[0]:g} {b[3]-b[1]:g}"
+            for t in truth for b in [t["bbox"]]]
+
+
 def sample_ids(ids, count: int, seed: int) -> list:
     return random.Random(seed).sample(sorted(ids), min(count, len(ids)))
 
@@ -125,7 +141,7 @@ def drop_leaks(candidates: list[dict], holdout: list[dict], distance: int = 6) -
 
 def _found(row: dict, group: str, thresholds: dict) -> list[dict]:
     """Accepted boxes of one group, one box per object, as the app counts them."""
-    names = GROUPS[group]["model_names"]
+    names = GROUPS[group]["model_names"] | {"cafe:" + group}
     kept: list[dict] = []
     for p in sorted((p for p in row["predictions"] if p["name"] in names
                      and p["confidence"] >= thresholds.get(p["name"], thresholds.get(group, .25))),
@@ -154,12 +170,13 @@ def _count(row: dict, group: str, thresholds: dict) -> tuple[int, int, int, int]
     return tp, fp, len(truth)-tp, skipped
 
 
-def evaluate(rows: list[dict], thresholds: dict) -> dict:
+def evaluate(rows: list[dict], thresholds: dict, supported: set | None = None) -> dict:
     """Per group at IoU 0.5. Count error is per image, over every image."""
     result = {}
-    for group, spec in GROUPS.items():
+    supported = COCO_GROUPS if supported is None else supported
+    for group in GROUPS:
         objects = sum(t["group"] == group for r in rows for t in r["truth"])
-        if not spec["model_names"]:
+        if group not in supported:
             result[group] = {"supported": False, "objects": objects, "precision": None, "recall": None}
             continue
         totals = [0, 0, 0, 0]
@@ -177,13 +194,14 @@ def evaluate(rows: list[dict], thresholds: dict) -> dict:
     return result
 
 
-def choose_thresholds(rows: list[dict]) -> dict:
+def choose_thresholds(rows: list[dict], supported: set | None = None) -> dict:
     """Best F1 per group on validation rows; ties go to the higher threshold."""
     if not rows or any(r["split"] != "val" for r in rows):
         raise ValueError("Thresholds are chosen on validation rows only")
     chosen = {}
-    for group, spec in GROUPS.items():
-        if not spec["model_names"] or not any(t["group"] == group for r in rows for t in r["truth"]):
+    supported = COCO_GROUPS if supported is None else supported
+    for group in GROUPS:
+        if group not in supported or not any(t["group"] == group for r in rows for t in r["truth"]):
             continue
         scores = []
         for step in range(1, 20):
@@ -193,6 +211,24 @@ def choose_thresholds(rows: list[dict]) -> dict:
             scores.append((2*tp/(2*tp+fp+fn) if tp else 0, threshold))
         chosen[group] = max(scores)[1]
     return chosen
+
+
+def download(url: str, attempts: int = 5, opener=urllib.request.urlopen, sleep=time.sleep) -> bytes:
+    """One file, at most 20 MB. A dropped connection is retried; an HTTP error answer is not."""
+    for attempt in range(1, attempts + 1):
+        try:
+            with opener(url, timeout=60) as response:
+                data = response.read(20_000_001)
+            break
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+            sleep(2 ** attempt)
+    if len(data) > 20_000_000:
+        raise ValueError("Download size limit reached")
+    return data
 
 
 def _read(path: Path):
@@ -235,10 +271,9 @@ def prepare(args) -> None:
         # Take extra so that removing leaks still leaves the requested number.
         for image_id in sample_ids(cafe, int(count * 1.4), args.seed):
             path = args.output / split / (image_id + ".jpg")
-            with urllib.request.urlopen(IMAGE_URL.format(folder=folder, id=image_id), timeout=60) as response:
-                data = response.read(20_000_001)
+            data = download(IMAGE_URL.format(folder=folder, id=image_id))
             spent += len(data)
-            if len(data) > 20_000_000 or spent > args.max_bytes:
+            if spent > args.max_bytes:
                 raise ValueError("Download size limit reached")
             path.write_bytes(data)
             with Image.open(path) as image:
@@ -273,6 +308,78 @@ def prepare(args) -> None:
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
 
 
+def prepare_train(args) -> None:
+    """Training images from the Open Images train split, in the manifest format of scripts/train_rtdetr.py."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from PIL import Image
+    args.output.mkdir(parents=True, exist_ok=False)
+    held = json.loads(args.testset.read_text(encoding="utf-8"))["images"]
+    names = {r["LabelName"]: r["DisplayName"] for r in _read(args.csv / "oidv7-class-descriptions-boxable.csv")}
+    wanted = {code for code, name in names.items() if name in GROUP_OF_LABEL}
+    tables = {code for code, name in names.items() if name in TABLE}
+    boxes_file = args.train_csv / "oidv6-train-annotations-bbox.csv"
+    # Two passes keep memory small: first which images have a table, then their boxes.
+    with_table = {r["ImageID"] for r in _read(boxes_file) if r["LabelName"] in tables}
+    print("images with a table:", len(with_table), flush=True)
+    boxes: dict = defaultdict(list)
+    for r in _read(boxes_file):
+        if r["LabelName"] in wanted and r["ImageID"] in with_table:
+            boxes[r["ImageID"]].append({"name": names[r["LabelName"]],
+                "bbox": [float(r["XMin"]), float(r["YMin"]), float(r["XMax"]), float(r["YMax"])],
+                "group_of": r["IsGroupOf"] == "1", "depiction": r["IsDepiction"] == "1"})
+    labels = {}
+    for image_id, found in boxes.items():
+        lines = training_labels(*truth_for(found))
+        if lines:
+            labels[image_id] = lines
+    credits = {r["ImageID"]: r["Author"] for r in _read(args.train_csv / "train-images-boxable-with-rotation.csv")
+               if r["ImageID"] in labels and float(r["Rotation"] or 0) == 0}
+    picked = sample_ids(credits, args.count, args.seed)
+    print("usable images:", len(credits), "downloading:", len(picked), flush=True)
+    (args.output / "images").mkdir()
+    (args.output / "labels").mkdir()
+
+    def fetch(image_id):
+        path = args.output / "images" / (image_id + ".jpg")
+        data = download(IMAGE_URL.format(folder="train", id=image_id))
+        path.write_bytes(data)
+        with Image.open(path) as image:
+            return {"id": image_id, "author": credits[image_id], "dhash": dhash(image),
+                    "width": image.size[0], "height": image.size[1], "bytes": len(data)}
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fetched = list(pool.map(fetch, picked))
+    print("downloaded bytes:", sum(r["bytes"] for r in fetched), flush=True)
+    kept = drop_leaks(fetched, held)
+    for row in fetched:
+        if row not in kept:
+            (args.output / "images" / (row["id"] + ".jpg")).unlink()
+    rows = []
+    for index, row in enumerate(kept):
+        (args.output / "labels" / (row["id"] + ".txt")).write_text("\n".join(labels[row["id"]]) + "\n",
+                                                                    encoding="utf-8")
+        # The trainer requires a test split and never trains or selects on it.
+        rows.append({"image": f"images/{row['id']}.jpg", "label": f"labels/{row['id']}.txt",
+                     "split": "test" if index < 20 else "train", "width": row["width"], "height": row["height"],
+                     "camera_id": row["author"], "environment_id": row["author"], "video_id": row["author"]})
+    for row in (r for r in held if r["split"] == "val"):
+        label = args.output / "labels" / (row["id"] + ".txt")
+        ids = {group: n for n, group in enumerate(GROUPS)}
+        label.write_text("".join(f"{ids[t['group']]} {(t['bbox'][0]+t['bbox'][2])/2:g} "
+                                 f"{(t['bbox'][1]+t['bbox'][3])/2:g} {t['bbox'][2]-t['bbox'][0]:g} "
+                                 f"{t['bbox'][3]-t['bbox'][1]:g}\n" for t in row["truth"]), encoding="utf-8")
+        # Authors are prefixed so that a held-out author cannot look like a training group.
+        rows.append({"image": str((args.testset.parent / row["file"]).resolve()), "label": f"labels/{row['id']}.txt",
+                     "split": "val", "width": row["width"], "height": row["height"],
+                     "camera_id": "val " + row["author"], "environment_id": "val " + row["author"],
+                     "video_id": "val " + row["author"]})
+    (args.output / "manifest.json").write_text(json.dumps({"dataset_version": "openimages-cafe-train-v1",
+        "synthetic": False, "classes": {str(n): group for n, group in enumerate(GROUPS)}, "images": rows}),
+        encoding="utf-8")
+    print("train images:", sum(r["split"] == "train" for r in rows), flush=True)
+
+
 COLOURS = {"person": (255, 60, 60), "dining_table": (60, 200, 60), "drink": (60, 120, 255),
            "plate": (255, 200, 0), "food": (220, 60, 220)}
 
@@ -301,6 +408,9 @@ def sheets(args) -> None:
 
 
 def _hf_detector(args):
+    # Cached weights only; set before huggingface_hub is imported.
+    os.environ["HF_HOME"] = str(ROOT / "var/model-benchmark/huggingface")
+    os.environ["HF_HUB_OFFLINE"] = "1"
     from types import SimpleNamespace
 
     from scripts.benchmark_models import build_detector
@@ -317,6 +427,32 @@ def _hf_detector(args):
         return [(aliases.get(names[d["class_id"]], names[d["class_id"]]), d["confidence"], d["bbox"])
                 for d in predict(image)]
     return run, provenance
+
+
+def _local_detector(checkpoint: Path, imgsz: int):
+    """A checkpoint written by scripts/train_rtdetr.py; its classes are the groups."""
+    import torch
+    from PIL import Image
+    from transformers import AutoModelForObjectDetection
+
+    from coffee_ops.detector import rtdetr_image_processor_class
+    model = AutoModelForObjectDetection.from_pretrained(checkpoint, local_files_only=True, use_safetensors=True)
+    model.to("cuda:0", dtype=torch.float16).eval()
+    processor = rtdetr_image_processor_class().from_pretrained(checkpoint, local_files_only=True)
+    processor.size = {"height": imgsz, "width": imgsz}
+
+    def run(path):
+        with Image.open(path) as opened:
+            image = opened.convert("RGB")
+        pixels = processor(images=image, return_tensors="pt")["pixel_values"].to("cuda:0", dtype=torch.float16)
+        with torch.inference_mode():
+            output = model(pixel_values=pixels)
+        found = processor.post_process_object_detection(output, threshold=.05,
+                                                        target_sizes=[(image.height, image.width)])[0]
+        return [("cafe:" + model.config.id2label[int(c)], float(s), b) for c, s, b in
+                zip(found["labels"].cpu().tolist(), found["scores"].cpu().tolist(), found["boxes"].cpu().tolist())]
+    weights = checkpoint / "model.safetensors"
+    return run, {"checkpoint": str(checkpoint), "weights_sha256": hashlib.sha256(weights.read_bytes()).hexdigest()}
 
 
 def _rfdetr_detector(args):
@@ -338,7 +474,10 @@ def _rfdetr_detector(args):
 def predict(args) -> None:
     import torch
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    run, provenance = (_rfdetr_detector if args.model.startswith("rfdetr") else _hf_detector)(args)
+    if args.checkpoint:
+        run, provenance = _local_detector(args.checkpoint, args.imgsz)
+    else:
+        run, provenance = (_rfdetr_detector if args.model.startswith("rfdetr") else _hf_detector)(args)
     first = args.manifest.parent / manifest["images"][0]["file"]
     for _ in range(10):
         run(first)
@@ -360,6 +499,7 @@ def predict(args) -> None:
     times.sort()
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump({"model": args.model, "imgsz": args.imgsz, "provenance": provenance,
+                   "groups": sorted(GROUPS if args.checkpoint else COCO_GROUPS),
                    "manifest_sha256": hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
                    "gpu": torch.cuda.get_device_name(), "median_ms": times[len(times)//2],
                    "p95_ms": times[int(len(times)*.95)],
@@ -379,11 +519,12 @@ def score(args) -> None:
     rows = [{**r, "predictions": saved["predictions"][r["id"]]} for r in manifest["images"]]
     val = [r for r in rows if r["split"] == "val"]
     test = [r for r in rows if r["split"] == "test"]
-    thresholds = choose_thresholds(val)
+    supported = set(saved.get("groups", COCO_GROUPS))
+    thresholds = choose_thresholds(val, supported)
     result = {"model": saved["model"], "labels_checked_by_owner": manifest["labels_checked_by_owner"],
               "median_ms": saved["median_ms"], "p95_ms": saved["p95_ms"],
               "gpu_peak_allocated_MiB": saved["gpu_peak_allocated_MiB"],
-              "validation_thresholds": thresholds, "test_at_validation_thresholds": evaluate(test, thresholds)}
+              "validation_thresholds": thresholds, "test_at_validation_thresholds": evaluate(test, thresholds, supported)}
     if args.app_thresholds:
         result["test_at_app_thresholds"] = evaluate(test, APP_THRESHOLDS)
     print(json.dumps(result, indent=1))
@@ -399,6 +540,13 @@ def main() -> None:
     p.add_argument("--val", type=int, default=200)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-bytes", type=int, default=3_000_000_000)
+    p = sub.add_parser("prepare-train")
+    p.add_argument("--csv", type=Path, required=True)
+    p.add_argument("--train-csv", type=Path, required=True)
+    p.add_argument("--testset", type=Path, required=True, help="manifest.json of prepare")
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--count", type=int, default=2500)
+    p.add_argument("--seed", type=int, default=42)
     p = sub.add_parser("sheets")
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -409,7 +557,8 @@ def main() -> None:
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--model", required=True,
-                   choices=["rtdetr-v2-r18", "dfine-small", "rfdetr-small", "rfdetr-medium"])
+                   choices=["rtdetr-v2-r18", "dfine-small", "rfdetr-small", "rfdetr-medium", "fine-tuned"])
+    p.add_argument("--checkpoint", type=Path, help="local folder written by scripts/train_rtdetr.py")
     p.add_argument("--revision")
     p.add_argument("--weights", type=Path)
     p.add_argument("--imgsz", type=int, default=512, help="Hugging Face models only")
@@ -418,7 +567,7 @@ def main() -> None:
     p.add_argument("--predictions", type=Path, required=True)
     p.add_argument("--app-thresholds", action="store_true")
     args = parser.parse_args()
-    {"prepare": prepare, "sheets": sheets, "predict": predict, "score": score}[args.command](args)
+    {"prepare": prepare, "prepare-train": prepare_train, "sheets": sheets, "predict": predict, "score": score}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Fine-tune a local RT-DETRv2 checkpoint on a validated, human-labelled dataset.
+"""Fine-tune a local RT-DETRv2 or D-FINE checkpoint on a validated, human-labelled dataset.
 
 Nothing is downloaded. The test split is never read for training or selection.
 Uses the dataset manifest format of `coffee_ops validate-dataset`.
@@ -143,7 +143,7 @@ def atomic(path: Path, write) -> None:
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="dataset manifest JSON")
-    parser.add_argument("--checkpoint", type=Path, required=True, help="local RT-DETRv2 folder")
+    parser.add_argument("--checkpoint", type=Path, required=True, help="local RT-DETRv2 or D-FINE folder")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch", type=int, default=2)
@@ -204,8 +204,8 @@ def main(argv=None) -> int:
     model = AutoModelForObjectDetection.from_pretrained(
         args.checkpoint, local_files_only=True, use_safetensors=True, ignore_mismatched_sizes=True,
         id2label=classes, label2id={name: cid for cid, name in classes.items()})
-    if model.config.model_type != "rt_detr_v2":
-        raise ValueError("Expected an RT-DETRv2 checkpoint")
+    if model.config.model_type not in {"rt_detr_v2", "d_fine"}:
+        raise ValueError("Expected an RT-DETRv2 or D-FINE checkpoint")
     model.to(args.device)
     frozen = freeze(model, args.freeze)
     backbone = [p for n, p in model.named_parameters() if p.requires_grad and n.startswith("model.backbone.")]

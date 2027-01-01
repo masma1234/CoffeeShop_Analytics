@@ -42,6 +42,23 @@ def make_checkpoint(root: Path) -> Path:
     return root
 
 
+def make_dfine_checkpoint(root: Path) -> Path:
+    import torch
+    from transformers import DFineConfig, DFineForObjectDetection, RTDetrResNetConfig
+    from coffee_ops.detector import rtdetr_image_processor_class
+    torch.manual_seed(0)
+    backbone = RTDetrResNetConfig(embedding_size=16, hidden_sizes=[16, 32, 64, 128], depths=[1, 1, 1, 1],
+                                  layer_type="basic", out_indices=[2, 3, 4])
+    DFineForObjectDetection(DFineConfig(
+        backbone_config=backbone, num_labels=3, num_queries=10, num_denoising=4,
+        encoder_hidden_dim=32, encoder_in_channels=[32, 64, 128], encoder_attention_heads=4, encoder_ffn_dim=64,
+        encoder_layers=1, decoder_in_channels=[32, 32, 32], d_model=32, decoder_attention_heads=4,
+        decoder_ffn_dim=64, decoder_layers=2, decoder_n_points=[3, 6, 3])).save_pretrained(
+            root, safe_serialization=True)
+    rtdetr_image_processor_class()(size={"height": 64, "width": 64}).save_pretrained(root)
+    return root
+
+
 @unittest.skipUnless(HAS, "Optional RT-DETR backend is not installed")
 class TrainingScript(unittest.TestCase):
     def setUp(self):
@@ -90,6 +107,11 @@ class TrainingScript(unittest.TestCase):
         (self.root / "0.txt").write_text("0 0.5 0.5 0.2 0.2\n")
         with self.assertRaisesRegex(ValueError, "settings"):
             self.run_training("parts", 3, "--resume")
+
+    def test_a_dfine_checkpoint_can_be_fine_tuned(self):
+        self.checkpoint = make_dfine_checkpoint(self.root / "dfine")
+        self.assertEqual(self.run_training("dfine-run", 1), 0)
+        self.assertTrue((self.root / "dfine-run/best/model.safetensors").is_file())
 
     def test_separate_rates_and_benchmark_photos_are_refused(self):
         self.run_training("rates", 1, "--freeze", "none", "--backbone-lr", "0.00002", "--head-lr", "0.0002")
