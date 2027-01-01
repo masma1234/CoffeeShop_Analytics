@@ -50,7 +50,8 @@ def render(image,config,camera_id,index,seconds,result,detections,sampled,events
     placed: list = []
     for zone_id,points in counts:
         table=tables.get(zone_id,{})
-        label=f"{zone_id} people {shown(table.get('people'))} drinks {shown(table.get('drinks'))}"
+        people, drinks = (table.get(n + "_smoothed", table.get(n)) for n in ("people", "drinks"))
+        label=f"{zone_id} people {shown(people)} drinks {shown(drinks)}"
         (w,h),base=cv2.getTextSize(label,font,.45,1)
         x=max(0,min(int(points[:,0].mean())-w//2,canvas.shape[1]-w-4))
         y=max(h+4,min(int(points[:,1].min())+h+4,canvas.shape[0]-base-4))

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from .config import Config
 from .detector import SAME_CLASS_IOU
+from .smoothing import RollingCount
 from .schema import Observation, key, stamp
 from .tracker import iou
 from .traffic import TrafficEngine, box_meets_line
@@ -13,6 +14,8 @@ from .product_evidence import ProductEvidenceEngine
 from .zones import TableState, assign, contains
 
 
+# Counts shown per table are the median over this long a past. Fixed before it was measured.
+COUNT_WINDOW_SECONDS = 1.0
 # A weak box overlapping where it first appeared this much has not moved.
 STILL_IOU = .7
 
@@ -38,6 +41,7 @@ class EventEngine:
         self.rules = config.data["rules"]
         self.tables = {z["id"]: TableState(z, self.rules) for z in self.zones if z["kind"] == "table"}
         self.tracks: dict[int, ZoneTrack] = {}
+        self.smoothed: dict[tuple[str, str], RollingCount] = {}
         self.doubt: dict[str, list[str]] = {"zones": [], "lines": []}  # where the last frame is uncertain
         self.zone_kinds = {z["id"]: z["kind"] for z in self.zones}
         self.still: list[list] = []  # weak person boxes: [first box, first seen, last seen]
@@ -66,6 +70,7 @@ class EventEngine:
     def reset(self) -> None:
         self.still.clear()
         self.tracks.clear()
+        self.smoothed.clear()
         self.traffic.reset()
         self.product_evidence.reset()
         for table in self.tables.values():
@@ -154,6 +159,9 @@ class EventEngine:
                             and all(iou(t.bbox, box) <= SAME_CLASS_IOU for box in counted)):
                         counted.append(t.bbox)
                 record.update(drinks=len(counted) if reliable else None, food="not available")
+                for name in ("people", "drinks"):
+                    window = self.smoothed.setdefault((zid, name), RollingCount(COUNT_WINDOW_SECONDS))
+                    record[name + "_smoothed"] = window.update(ts, record[name])
             states.append(record)
         # Counters and pickup points follow the table rule: a confident person there answers it.
         for zone in self.zones:
