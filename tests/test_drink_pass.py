@@ -228,6 +228,32 @@ class _Pipe:
         pass
 
 
+class WorkerArgumentTests(unittest.TestCase):
+    def test_the_configured_option_reaches_the_worker_process(self):
+        started = []
+
+        class Context:
+            """Stops at the process boundary: other tests spawn real detectors."""
+            def Pipe(self):
+                return mock.Mock(), mock.Mock()
+
+            def Process(self, target, args, daemon):
+                started.append((target, args))
+                raise InterruptedError
+
+        for drink_pass, expected in ((DRINK_PASS, (960, {1})), (None, None)):
+            config = option_config()
+            if drink_pass is None:
+                del config.data["model"]["drink_pass"]
+            with mock.patch("coffee_ops.detector.validate_metadata", return_value={}), \
+                    mock.patch("coffee_ops.detector.mp.get_context", return_value=Context()), \
+                    self.assertRaises(InterruptedError):
+                YOLODetector(config, "shop")
+            target, arguments = started[-1]
+            self.assertIs(target, _rtdetr_worker)
+            self.assertEqual((arguments[4], arguments[7], arguments[9]), ({0, 1}, 512, expected))
+
+
 @unittest.skipUnless(importlib.util.find_spec("transformers"), "Optional RT-DETR backend is not installed")
 class TwoPassWorkerTests(unittest.TestCase):
     def test_people_come_from_the_first_pass_and_drinks_from_the_second(self):
@@ -255,20 +281,6 @@ class TwoPassWorkerTests(unittest.TestCase):
                 self.assertTrue(people and drinks)
                 self.assertNotEqual(people, [d for d in large[key] if d.class_id == 1], "sizes must differ")
                 self.assertEqual(both[key], people + drinks)
-            # The configured option reaches the real, spawned worker.
-            config.data["model"]["drink_pass"] = {"image_size": 96, "classes": ["table"]}
-            config.data["classes"][1]["kind"], config.data["classes"][2]["kind"] = "person", "product"
-            for item in config.data["classes"]:
-                item["threshold"] = 0
-            config.data["rules"]["low_confidence"] = 0
-            config.data["tracker"]["low_score_floor"] = 0
-            config.validate()
-            detector = YOLODetector(config, "shop")
-            detector.close_timeout_seconds = 60
-            try:
-                self.assertEqual(detector.detect(frame, 0), both["detections"])
-            finally:
-                detector.close()
 
 
 if __name__ == "__main__":
